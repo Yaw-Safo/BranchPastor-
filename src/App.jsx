@@ -1,0 +1,1625 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  collection,
+  doc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from "firebase/firestore";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import {
+  Activity,
+  ArrowDownRight,
+  ArrowUpRight,
+  Briefcase,
+  BookOpen,
+  CalendarCheck2,
+  ChevronDown,
+  CircleHelp,
+  CircleDollarSign,
+  Cake,
+  FileText,
+  CalendarDays,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageCircle,
+  Plus,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  TrendingUp,
+  Users,
+  UserPlus,
+  Wrench,
+  X,
+} from "lucide-react";
+import { auth } from "./firebase";
+import ChurchManagement from "./ChurchManagement.jsx";
+import VisitorsPage from "./VisitorsPage.jsx";
+
+const CATEGORIES = [
+  "Sabbath school",
+  "Yoka",
+  "Main Stream",
+];
+const SABBATH_SCHOOL_CLASSES = [
+  "Safo class",
+  "Rhoda class",
+  "Samuel class",
+];
+const POSITION_OPTIONS = [
+  "Secretary",
+  "Pastor",
+  "Financial Secretary",
+  "Treasurer",
+  "Temple Affair",
+  "Organizer",
+  "Men Leader",
+  "Women Leader",
+  "Youth Leader",
+  "Men/Women Leader",
+];
+const MEMBER_STATUSES = [
+  { field: "isStudent", label: "Student" },
+  { field: "isWorker", label: "Worker" },
+  { field: "isApprentice", label: "Apprentice" },
+];
+const WRITABLE_ROLES = new Set([
+  "super_admin",
+  "church_admin",
+  "education_coordinator",
+  "data_entry_officer",
+]);
+const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
+const ROLE_LABELS = {
+  super_admin: "Super administrator",
+  church_admin: "Church administrator",
+  education_coordinator: "Membership coordinator",
+  data_entry_officer: "Data entry officer",
+  read_only: "Read-only user",
+};
+const TEAM_ROLES = [
+  { value: "super_admin", label: "Super administrator", detail: "Full system and account access" },
+  { value: "church_admin", label: "Church administrator", detail: "Manage membership and church operations" },
+  { value: "education_coordinator", label: "Membership coordinator", detail: "Manage member and attendance records" },
+  { value: "data_entry_officer", label: "Data entry officer", detail: "Register members and enter attendance" },
+  { value: "read_only", label: "Read-only user", detail: "View permitted records and reports" },
+];
+
+function getAge(dateOfBirth) {
+  if (!dateOfBirth) return null;
+  const birthDate = new Date(`${dateOfBirth}T00:00:00`);
+  if (Number.isNaN(birthDate.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  const beforeBirthday =
+    today.getMonth() < birthDate.getMonth() ||
+    (today.getMonth() === birthDate.getMonth() &&
+      today.getDate() < birthDate.getDate());
+  if (beforeBirthday) age -= 1;
+  return age >= 0 ? age : null;
+}
+
+function getAgeGroup(age) {
+  if (age >= 4 && age <= 16) return "Sabbath school";
+  if (age >= 17 && age <= 29) return "Yoka";
+  if (age >= 30) return "Main Stream";
+  return "";
+}
+
+function getMemberGroup(member) {
+  const ageGroup = getAgeGroup(getAge(member.dateOfBirth));
+  if (ageGroup) return ageGroup;
+  if (SABBATH_SCHOOL_CLASSES.includes(member.category)) return "Sabbath school";
+  if (member.category === "Mainstream church") return "Main Stream";
+  return CATEGORIES.includes(member.category) ? member.category : "";
+}
+
+function getMemberSabbathClass(member) {
+  if (SABBATH_SCHOOL_CLASSES.includes(member.sabbathClass)) return member.sabbathClass;
+  return SABBATH_SCHOOL_CLASSES.includes(member.category) ? member.category : "";
+}
+
+function memberName(member) {
+  return [member.firstName, member.middleName, member.surname]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function initials(member) {
+  return [member.firstName, member.surname]
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+}
+
+function categoryClass(category) {
+  return {
+    "Sabbath school": "category-samuel",
+    "Yoka": "category-rhoda",
+    "Main Stream": "category-mainstream",
+  }[category] || "category-legacy";
+}
+
+function sixMonthRange() {
+  const current = new Date();
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(current.getFullYear(), current.getMonth() - 5 + index, 1);
+    return {
+      key: `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`,
+      label: new Intl.DateTimeFormat("en-GH", { month: "short" }).format(date),
+    };
+  });
+}
+
+function getNextBirthday(member, today = new Date()) {
+  if (!member.dateOfBirth) return null;
+  const [, monthText, dayText] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(member.dateOfBirth) || [];
+  if (!monthText || !dayText) return null;
+  const month = Number(monthText);
+  const day = Number(dayText);
+  let year = today.getFullYear();
+  let next = new Date(year, month - 1, day);
+  if (next.getMonth() !== month - 1) next = new Date(year, month, 0);
+  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (next < todayStart) {
+    year += 1;
+    next = new Date(year, month - 1, day);
+    if (next.getMonth() !== month - 1) next = new Date(year, month, 0);
+  }
+  const daysUntil = Math.round((next - todayStart) / 86400000);
+  const birthYear = Number(member.dateOfBirth.slice(0, 4));
+  return { date: next, daysUntil, age: year - birthYear };
+}
+
+function formatGhs(pesewas) {
+  return new Intl.NumberFormat("en-GH", {
+    style: "currency",
+    currency: "GHS",
+    maximumFractionDigits: 0,
+  }).format((pesewas || 0) / 100);
+}
+
+function LoginScreen({ onLogin, error, busy }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  function submit(event) {
+    event.preventDefault();
+    onLogin(email.trim(), password);
+  }
+
+  return (
+    <main className="login-page">
+      <div className="login-decoration decoration-one" />
+      <div className="login-decoration decoration-two" />
+      <section className="login-card">
+        <div className="brand-lockup">
+          <div className="brand-mark"><BookOpen size={22} /></div>
+          <div>
+            <strong>BranchPastor</strong>
+            <span>CHURCH MANAGEMENT</span>
+          </div>
+        </div>
+        <div className="login-intro">
+          <span className="eyebrow">WELCOME BACK</span>
+          <h1>Growing brighter, together.</h1>
+          <p>Sign in to manage your church community.</p>
+        </div>
+        <form className="login-form" onSubmit={submit}>
+          <label htmlFor="login-email">Email address</label>
+          <input
+            id="login-email"
+            autoComplete="username"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@church.org"
+            required
+          />
+          <div className="label-row">
+            <label htmlFor="login-password">Password</label>
+            <span>Contact your administrator if you need help</span>
+          </div>
+          <input
+            id="login-password"
+            autoComplete="current-password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Enter your password"
+            required
+          />
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="button button-primary login-submit" disabled={busy}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+        <div className="login-footnote">
+          <ShieldCheck size={16} />
+          <span>Your members’ information is protected.</span>
+        </div>
+      </section>
+      <p className="login-caption">A little support can change a whole future.</p>
+    </main>
+  );
+}
+
+function StatCard({ label, value, note, icon: Icon, tone }) {
+  return (
+    <article className={`stat-card stat-card-${tone}`}>
+      <div className={`stat-icon ${tone}`}><Icon size={19} /></div>
+      <span className="stat-label">{label}</span>
+      <div className="stat-value">{value}</div>
+      <span className="stat-note">{note}</span>
+    </article>
+  );
+}
+
+function FinancialOverviewChart({ data, canView, loading }) {
+  const maxAmount = Math.max(
+    1,
+    ...data.flatMap((month) => [month.income, month.expenses]),
+  );
+
+  return (
+    <article className="panel dashboard-chart-panel">
+      <div className="panel-heading">
+        <div><h2>Financial overview</h2><p>Monthly income and expenses · last 6 months</p></div>
+        <CircleDollarSign size={17} className="chart-heading-icon" />
+      </div>
+      {!canView ? (
+        <div className="chart-empty">Financial details are restricted to church administrators.</div>
+      ) : loading ? (
+        <div className="chart-empty">Loading financial activity…</div>
+      ) : (
+        <>
+          <div className="chart-legend">
+            <span><i className="legend-income" /> Income</span>
+            <span><i className="legend-expenses" /> Expenses</span>
+          </div>
+          <div className="bar-chart" role="img" aria-label="Monthly income and expenses for the last six months">
+            {data.map((month) => (
+              <div className="bar-chart-column" key={month.key}>
+                <div className="bar-chart-bars">
+                  <span
+                    className="finance-bar income-bar"
+                    style={{ height: `${month.income ? Math.max(3, (month.income / maxAmount) * 100) : 0}%` }}
+                    title={`${month.label} income ${formatGhs(month.income)}`}
+                  />
+                  <span
+                    className="finance-bar expenses-bar"
+                    style={{ height: `${month.expenses ? Math.max(3, (month.expenses / maxAmount) * 100) : 0}%` }}
+                    title={`${month.label} expenses ${formatGhs(month.expenses)}`}
+                  />
+                </div>
+                <span className="bar-chart-label">{month.label}</span>
+              </div>
+            ))}
+          </div>
+          {!data.some((month) => month.income || month.expenses) && (
+            <p className="chart-note">No financial activity recorded in this period.</p>
+          )}
+        </>
+      )}
+    </article>
+  );
+}
+
+function AttendanceTrendChart({ data, loading }) {
+  const hasAttendance = data.some((month) => month.marked > 0);
+  return (
+    <article className="panel dashboard-chart-panel">
+      <div className="panel-heading">
+        <div><h2>Member attendance trends</h2><p>Present marks as a share of recorded attendance · last 6 months</p></div>
+        <TrendingUp size={17} className="chart-heading-icon" />
+      </div>
+      {loading ? (
+        <div className="chart-empty">Loading attendance…</div>
+      ) : (
+        <>
+          <div className="attendance-chart" role="img" aria-label="Monthly member attendance percentages for the last six months">
+            {data.map((month) => (
+              <div className="attendance-chart-column" key={month.key}>
+                <span className="attendance-value">{month.marked ? `${month.percentage}%` : "—"}</span>
+                <div className="attendance-bar-track">
+                  <span style={{ height: `${month.marked ? month.percentage : 0}%` }} />
+                </div>
+                <span className="bar-chart-label">{month.label}</span>
+              </div>
+            ))}
+          </div>
+          {!hasAttendance && <p className="chart-note">Record a service to start tracking attendance.</p>}
+        </>
+      )}
+    </article>
+  );
+}
+
+function UpcomingBirthdaysPanel({ birthdays }) {
+  return (
+    <article className="panel birthday-panel">
+      <div className="panel-heading">
+        <div><h2>Upcoming members’ birthdays</h2><p>Coming up in the next 30 days</p></div>
+        <Cake size={17} className="chart-heading-icon" />
+      </div>
+      {birthdays.length ? (
+        <div className="birthday-list">
+          {birthdays.map(({ member, birthday }) => (
+            <div className="birthday-row" key={member.id}>
+              <div className="birthday-avatar">{initials(member) || <Cake size={14} />}</div>
+              <div className="birthday-member">
+                <strong>{memberName(member) || "Church member"}</strong>
+                <span>{birthday.date.toLocaleDateString("en-GH", { day: "numeric", month: "short" })} · turning {birthday.age}</span>
+              </div>
+              <span className="birthday-countdown">
+                {birthday.daysUntil === 0 ? "Today" : birthday.daysUntil === 1 ? "Tomorrow" : `In ${birthday.daysUntil} days`}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="chart-empty birthday-empty">No member birthdays in the next 30 days.</div>
+      )}
+    </article>
+  );
+}
+
+function MemberForm({ onClose, onSave, saving, error }) {
+  const [form, setForm] = useState({
+    firstName: "",
+    middleName: "",
+    surname: "",
+    gender: "",
+    dateOfBirth: "",
+    sabbathClass: "",
+    isStudent: false,
+    isWorker: false,
+    isApprentice: false,
+    phone: "",
+    email: "",
+    community: "",
+    branch: "",
+    department: "",
+    category: "",
+    position: "",
+    otherPosition: "",
+    program: "",
+    educationLevel: "",
+    maritalStatus: "",
+    employmentStatus: "",
+    occupation: "",
+    churchStatus: "",
+    membershipDate: "",
+  });
+  const age = getAge(form.dateOfBirth);
+  const automaticGroup = getAgeGroup(age);
+  const selectedGroup = automaticGroup || (age !== null && age < 4 ? form.category : "");
+  const hasEducationLevel = Boolean(form.educationLevel && form.educationLevel !== "None");
+
+  function update(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    onSave(form);
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section
+        className="member-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="member-form-title"
+      >
+        <header className="modal-header">
+          <div>
+            <span className="eyebrow">MEMBER REGISTER</span>
+            <h2 id="member-form-title">Add a church member</h2>
+            <p>Record contact and church membership details.</p>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="Close">
+            <X size={20} />
+          </button>
+        </header>
+        <form className="member-form" onSubmit={submit}>
+          <div className="form-section-title"><span>01</span> Personal details</div>
+          <div className="form-grid three">
+            <Field label="First name" required>
+              <input value={form.firstName} onChange={(e) => update("firstName", e.target.value)} required />
+            </Field>
+            <Field label="Middle name">
+              <input value={form.middleName} onChange={(e) => update("middleName", e.target.value)} />
+            </Field>
+            <Field label="Surname" required>
+              <input value={form.surname} onChange={(e) => update("surname", e.target.value)} required />
+            </Field>
+          </div>
+          <div className="form-grid three">
+            <Field label="Gender" required>
+              <select value={form.gender} onChange={(e) => update("gender", e.target.value)} required>
+                <option value="">Select</option>
+                <option>Female</option>
+                <option>Male</option>
+                <option>Prefer not to say</option>
+              </select>
+            </Field>
+            <Field label="Date of birth" required>
+              <input type="date" value={form.dateOfBirth} onChange={(e) => update("dateOfBirth", e.target.value)} required />
+            </Field>
+            <Field label="Church group">
+              {automaticGroup ? (
+                <input value={automaticGroup} readOnly aria-label="Automatically assigned church group" />
+              ) : age !== null && age < 4 ? (
+                <select value={form.category} onChange={(e) => update("category", e.target.value)}>
+                  <option value="">Leave unassigned</option>
+                  {CATEGORIES.map((category) => <option key={category}>{category}</option>)}
+                </select>
+              ) : (
+                <input value="Enter date of birth to assign a group" readOnly />
+              )}
+            </Field>
+          </div>
+          {selectedGroup === "Sabbath school" && (
+            <div className="form-grid two">
+              <Field label="Sabbath school class" required>
+                <select value={form.sabbathClass} onChange={(e) => update("sabbathClass", e.target.value)} required>
+                  <option value="">Select a class</option>
+                  {SABBATH_SCHOOL_CLASSES.map((className) => <option key={className}>{className}</option>)}
+                </select>
+              </Field>
+            </div>
+          )}
+          <div className="form-grid three">
+            <Field label="Phone number">
+              <input type="tel" value={form.phone} onChange={(e) => update("phone", e.target.value)} placeholder="+233" />
+            </Field>
+            <Field label="Email address">
+              <input type="email" value={form.email} onChange={(e) => update("email", e.target.value)} />
+            </Field>
+            <Field label="Community / town">
+              <input value={form.community} onChange={(e) => update("community", e.target.value)} />
+            </Field>
+          </div>
+
+          <div className="form-section-title"><span>02</span> Church membership</div>
+          <div className="form-grid two">
+            <Field label="Church branch / congregation">
+              <input value={form.branch} onChange={(e) => update("branch", e.target.value)} />
+            </Field>
+            <Field label="Department or fellowship">
+              <input value={form.department} onChange={(e) => update("department", e.target.value)} />
+            </Field>
+          </div>
+          <div className="form-grid two">
+            <Field label="Membership date">
+              <input type="date" value={form.membershipDate} onChange={(e) => update("membershipDate", e.target.value)} />
+            </Field>
+          </div>
+          <div className="form-section-title"><span>03</span> Additional information</div>
+          <div className="form-grid two">
+            <Field label="Position">
+              <select value={form.position} onChange={(e) => update("position", e.target.value)}>
+                <option value="">Select a position</option>
+                {POSITION_OPTIONS.map((position) => <option key={position}>{position}</option>)}
+                <option value="Other">Other</option>
+              </select>
+            </Field>
+            <Field label="Educational level">
+              <select value={form.educationLevel} onChange={(e) => {
+                const educationLevel = e.target.value;
+                setForm((current) => ({
+                  ...current,
+                  educationLevel,
+                  program: educationLevel && educationLevel !== "None" ? current.program : "",
+                }));
+              }}>
+                <option value="">Select a level</option>
+                {["None", "Basic", "SHS", "Tertiary", "Vocational", "Post Tertiary"].map((level) => <option key={level}>{level}</option>)}
+              </select>
+            </Field>
+          </div>
+          {hasEducationLevel && (
+            <div className="form-grid two">
+              <Field label="Program">
+                <input value={form.program} maxLength={120} onChange={(e) => update("program", e.target.value)} />
+              </Field>
+            </div>
+          )}
+          {form.position === "Other" && (
+            <div className="form-grid two">
+              <Field label="Other position">
+                <input value={form.otherPosition} maxLength={100} onChange={(e) => update("otherPosition", e.target.value)} />
+              </Field>
+            </div>
+          )}
+          <div className="form-grid three">
+            <Field label="Marital status">
+              <select value={form.maritalStatus} onChange={(e) => update("maritalStatus", e.target.value)}>
+                <option value="">Select a status</option>
+                {["Single", "Married", "Divorced"].map((status) => <option key={status}>{status}</option>)}
+              </select>
+            </Field>
+            <Field label="Employment">
+              <select value={form.employmentStatus} onChange={(e) => update("employmentStatus", e.target.value)}>
+                <option value="">Select employment status</option>
+                {["Unemployed", "Employed", "Self Employed"].map((status) => <option key={status}>{status}</option>)}
+              </select>
+            </Field>
+            <Field label="Occupation">
+              <input value={form.occupation} maxLength={120} onChange={(e) => update("occupation", e.target.value)} />
+            </Field>
+          </div>
+          <div className="form-grid two">
+            <Field label="Church status">
+              <select value={form.churchStatus} onChange={(e) => update("churchStatus", e.target.value)}>
+                <option value="">Select a status</option>
+                <option>Member</option>
+                <option>Non-member</option>
+              </select>
+            </Field>
+          </div>
+          <div className="form-section-title"><span>04</span> Member status</div>
+          <fieldset className="member-status-fieldset">
+            <legend>Select all that apply</legend>
+            <div className="member-status-options">
+              {MEMBER_STATUSES.map(({ field, label }) => (
+                <label className="member-status-option" key={field}>
+                  <input
+                    type="checkbox"
+                    checked={form[field]}
+                    onChange={(event) => update(field, event.target.checked)}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <footer className="modal-footer">
+            <button type="button" className="button button-quiet" onClick={onClose}>Cancel</button>
+            <button type="submit" className="button button-primary" disabled={saving}>
+              {saving ? "Saving member…" : "Save member"}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function Field({ label, required, children }) {
+  return (
+    <label className="field">
+      <span>{label}{required && <b> *</b>}</span>
+      {children}
+    </label>
+  );
+}
+
+function TeamManagement({
+  members,
+  loading,
+  currentUserId,
+  onCreate,
+  onResendInvite,
+  busy,
+  busyUid,
+  notice,
+  error,
+}) {
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState("church_admin");
+  const [confirmSuperAdmin, setConfirmSuperAdmin] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    const created = await onCreate({ displayName, email, role });
+    if (created) {
+      setDisplayName("");
+      setEmail("");
+      setRole("church_admin");
+      setConfirmSuperAdmin(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="welcome-row members-welcome">
+        <div>
+          <span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR SETTINGS</span>
+          <h1>Manage users</h1>
+          <p>Invite trusted officers and choose what they can access.</p>
+        </div>
+      </section>
+      <section className="panel team-create-panel">
+        <div className="panel-heading">
+          <div><h2>Add a team member</h2><p>We’ll email them a secure link to set their password.</p></div>
+          <div className="team-heading-icon"><UserPlus size={18} /></div>
+        </div>
+        <form className="team-create-form" onSubmit={submit}>
+          <div className="form-grid three">
+            <Field label="Full name" required>
+              <input
+                autoComplete="name"
+                maxLength={100}
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Email address" required>
+              <input
+                autoComplete="email"
+                type="email"
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Access role" required>
+              <select value={role} onChange={(event) => {
+                setRole(event.target.value);
+                setConfirmSuperAdmin(false);
+              }}>
+                {TEAM_ROLES.map((teamRole) => (
+                  <option value={teamRole.value} key={teamRole.value}>{teamRole.label}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <p className="role-help">{TEAM_ROLES.find((teamRole) => teamRole.value === role)?.detail}</p>
+          {role === "super_admin" && (
+            <label className="consent-check team-confirm">
+              <input
+                type="checkbox"
+                checked={confirmSuperAdmin}
+                onChange={(event) => setConfirmSuperAdmin(event.target.checked)}
+                required
+              />
+              <span>This person will have full access to member information and user permissions.</span>
+            </label>
+          )}
+          {error && <p className="form-error team-feedback" role="alert">{error}</p>}
+          {notice && <p className="team-success" role="status">{notice}</p>}
+          <div className="team-form-actions">
+            <button
+              className="button button-primary"
+              disabled={busy || (role === "super_admin" && !confirmSuperAdmin)}
+            >
+              <UserPlus size={15} /> {busy ? "Creating account…" : "Create account & send invite"}
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section className="panel team-list-panel">
+        <div className="panel-heading team-list-heading">
+          <div><h2>Church team</h2><p>People with access to this workspace</p></div>
+          <span className="school-total">{members.length} {members.length === 1 ? "account" : "accounts"}</span>
+        </div>
+        {loading ? (
+          <div className="table-state">Loading team accounts…</div>
+        ) : members.length === 0 ? (
+          <EmptyState title="No team profiles found" detail="Refresh this page or ask another Super Administrator to check account access." />
+        ) : (
+          <div className="team-list">
+            {[...members]
+              .sort((left, right) => (left.displayName || "").localeCompare(right.displayName || ""))
+              .map((member) => (
+                <article className="team-member-row" key={member.id}>
+                  <div className="team-member-avatar">{(member.displayName || member.email || "?")[0].toUpperCase()}</div>
+                  <div className="team-member-details">
+                    <strong>{member.displayName || "Unnamed team member"}{member.id === currentUserId && <span className="you-tag">YOU</span>}</strong>
+                    <span>{member.email || "Email not on profile"}</span>
+                  </div>
+                  <span className={`role-pill ${member.role === "super_admin" ? "role-pill-admin" : ""}`}>{ROLE_LABELS[member.role] || member.role}</span>
+                  {member.email && (
+                    <button
+                      className="button button-quiet resend-button"
+                      disabled={busyUid === member.id}
+                      onClick={() => onResendInvite(member.id, member.email)}
+                    >
+                      {busyUid === member.id ? "Sending…" : "Send password link"}
+                    </button>
+                  )}
+                </article>
+              ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [db, setDb] = useState(null);
+  const [dbLoading, setDbLoading] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [members, setMembers] = useState([]);
+  const [membersLoading, setMembersLoading] = useState(true);
+  const [visitorRecords, setVisitorRecords] = useState([]);
+  const [visitorsLoading, setVisitorsLoading] = useState(true);
+  const [financialRecords, setFinancialRecords] = useState([]);
+  const [financialLoading, setFinancialLoading] = useState(true);
+  const [attendanceEvents, setAttendanceEvents] = useState([]);
+  const [attendanceLoading, setAttendanceLoading] = useState(true);
+  const [dataError, setDataError] = useState("");
+  const [activePage, setActivePage] = useState("Dashboard");
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("All categories");
+  const [ageFilter, setAgeFilter] = useState("all");
+  const [genderFilter, setGenderFilter] = useState("all");
+  const [showForm, setShowForm] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [teamMembers, setTeamMembers] = useState([]);
+  const [teamLoading, setTeamLoading] = useState(false);
+  const [teamBusy, setTeamBusy] = useState(false);
+  const [teamBusyUid, setTeamBusyUid] = useState("");
+  const [teamError, setTeamError] = useState("");
+  const [teamNotice, setTeamNotice] = useState("");
+  const [updatingMemberId, setUpdatingMemberId] = useState("");
+  const [memberNotice, setMemberNotice] = useState("");
+  const [focusService, setFocusService] = useState(0);
+
+  useEffect(() => onAuthStateChanged(auth, (nextUser) => {
+    setUser(nextUser);
+    setProfile(null);
+    setAuthLoading(false);
+    setAuthError("");
+  }), []);
+
+  useEffect(() => {
+    if (!user) {
+      setDb(null);
+      setDbLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setDbLoading(true);
+    import("./firestore.js")
+      .then(({ db: firestore }) => {
+        if (active) {
+          setDb(firestore);
+          setDbLoading(false);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setDataError(`Could not initialize church records: ${error.message}`);
+          setDbLoading(false);
+        }
+      });
+    return () => { active = false; };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || !db) return undefined;
+    setAuthError("");
+    let active = true;
+    return onSnapshot(
+      doc(db, "users", user.uid),
+      (ownProfile) => {
+        if (!active) return;
+        setProfile(ownProfile.exists()
+          ? { id: ownProfile.id, ...ownProfile.data() }
+          : null);
+      },
+      (error) => {
+        if (active) {
+          setDataError(`Could not load your account permissions: ${error.message}`);
+        }
+      },
+    );
+  }, [user, db]);
+
+  useEffect(() => {
+    if (!user || !profile || !db) return undefined;
+    setMembersLoading(true);
+    setDataError("");
+    return onSnapshot(
+      collection(db, "members"),
+      (snapshot) => {
+        setMembers(snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data(),
+        })));
+        setMembersLoading(false);
+      },
+      (error) => {
+        setDataError(`Could not load member records: ${error.message}`);
+        setMembersLoading(false);
+      },
+    );
+  }, [user, profile, db]);
+
+  useEffect(() => {
+    if (!user || !profile || !db) return undefined;
+    const unsubscribers = [];
+    const subscribe = (collectionName, update, label, setLoading) => {
+      setLoading(true);
+      unsubscribers.push(onSnapshot(
+        collection(db, collectionName),
+        (snapshot) => {
+          update(snapshot.docs.map((document) => ({
+            id: document.id,
+            ...document.data(),
+          })));
+          setLoading(false);
+        },
+        (error) => {
+          setDataError(`Could not load ${label}: ${error.message}`);
+          setLoading(false);
+        },
+      ));
+    };
+    subscribe("visitors", setVisitorRecords, "visitor records", setVisitorsLoading);
+    subscribe("attendance_events", setAttendanceEvents, "attendance trends", setAttendanceLoading);
+    if (FINANCE_ROLES.has(profile.role)) {
+      subscribe("financial_transactions", setFinancialRecords, "financial overview", setFinancialLoading);
+    } else {
+      setFinancialRecords([]);
+      setFinancialLoading(false);
+    }
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [user, profile?.role, db]);
+
+  useEffect(() => {
+    if (!user || profile?.role !== "super_admin" || !db || activePage !== "Manage users") {
+      setTeamMembers([]);
+      return undefined;
+    }
+    setTeamLoading(true);
+    setTeamError("");
+    return onSnapshot(
+      collection(db, "users"),
+      (snapshot) => {
+        setTeamMembers(snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data(),
+        })));
+        setTeamLoading(false);
+      },
+      (error) => {
+        setTeamError(`Could not load team accounts: ${error.message}`);
+        setTeamLoading(false);
+      },
+    );
+  }, [user, profile?.role, db, activePage]);
+
+  const canEdit = WRITABLE_ROLES.has(profile?.role);
+  const canManageChurchRecords = [
+    "super_admin",
+    "church_admin",
+    "education_coordinator",
+    "data_entry_officer",
+  ].includes(profile?.role);
+  const canManageFinances = FINANCE_ROLES.has(profile?.role);
+  const filteredMembers = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    return members.filter((member) => {
+      const age = getAge(member.dateOfBirth);
+      const matchesCategory =
+        categoryFilter === "All categories" ||
+        getMemberGroup(member) === categoryFilter ||
+        member.category === categoryFilter;
+      const matchesAge =
+        ageFilter === "all" ||
+        (age !== null && (
+          (ageFilter === "children" && age >= 1 && age <= 17) ||
+          (ageFilter === "youth" && age >= 18 && age <= 30)
+        ));
+      const matchesGender =
+        genderFilter === "all" ||
+        (genderFilter === "men" && member.gender === "Male") ||
+        (genderFilter === "women" && member.gender === "Female");
+      const searchValues = [
+        member.memberId,
+        memberName(member),
+        member.community,
+        member.branch,
+        member.department,
+        member.gender,
+      ];
+      return matchesCategory && matchesAge && matchesGender &&
+        (!query || searchValues.some((value) =>
+          String(value || "").toLocaleLowerCase().includes(query),
+        ));
+    });
+  }, [members, search, categoryFilter, ageFilter, genderFilter]);
+  const memberStatusTotals = useMemo(() => ({
+    students: members.filter((member) => member.isStudent === true).length,
+    workers: members.filter((member) => member.isWorker === true).length,
+    apprentices: members.filter((member) => member.isApprentice === true).length,
+  }), [members]);
+  const legacyCategories = useMemo(
+    () => [...new Set(members
+      .filter((member) => member.category && !getMemberGroup(member))
+      .map((member) => member.category))],
+    [members],
+  );
+  const legacyGroupCount = members.filter(
+    (member) => member.category && !getMemberGroup(member),
+  ).length;
+
+  const dashboardAnalytics = useMemo(() => {
+    const months = sixMonthRange();
+    const financeByMonth = new Map(months.map((month) => [month.key, {
+      ...month,
+      income: 0,
+      expenses: 0,
+    }]));
+    let totalIncome = 0;
+    let totalExpenses = 0;
+    for (const record of financialRecords) {
+      const month = financeByMonth.get(record.date?.slice(0, 7));
+      const amount = Number.isFinite(record.amountPesewas) ? record.amountPesewas : 0;
+      const incoming = ["welfare_contribution", "dues_payment", "other_income"].includes(record.type);
+      if (incoming) totalIncome += amount;
+      else totalExpenses += amount;
+      if (month) month[incoming ? "income" : "expenses"] += amount;
+    }
+    const attendanceByMonth = new Map(months.map((month) => [month.key, {
+      ...month,
+      present: 0,
+      marked: 0,
+    }]));
+    for (const event of attendanceEvents) {
+      const month = attendanceByMonth.get(event.date?.slice(0, 7));
+      if (!month) continue;
+      for (const status of Object.values(event.memberMarks || {})) {
+        if (["present", "absent", "excused"].includes(status)) month.marked += 1;
+        if (status === "present") month.present += 1;
+      }
+    }
+    const birthdays = members
+      .map((member) => ({ member, birthday: getNextBirthday(member) }))
+      .filter(({ birthday }) => birthday && birthday.daysUntil <= 30)
+      .sort((left, right) => left.birthday.daysUntil - right.birthday.daysUntil)
+      .slice(0, 6);
+    return {
+      totalIncome,
+      totalExpenses,
+      financeByMonth: [...financeByMonth.values()],
+      attendanceByMonth: [...attendanceByMonth.values()].map((month) => ({
+        ...month,
+        percentage: month.marked ? Math.round((month.present / month.marked) * 100) : 0,
+      })),
+      birthdays,
+    };
+  }, [financialRecords, attendanceEvents, members]);
+
+  async function handleLogin(email, password) {
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch (error) {
+      setAuthError(error.code === "auth/invalid-credential"
+        ? "That email and password combination was not recognised."
+        : error.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleSaveMember(form) {
+    const age = getAge(form.dateOfBirth);
+    if (age === null) {
+      setFormError("Enter a valid date of birth that is not in the future.");
+      return;
+    }
+    const category = getAgeGroup(age) || (age < 4 ? form.category : "");
+    const sabbathClass = category === "Sabbath school" ? form.sabbathClass : "";
+    if (category === "Sabbath school" && !sabbathClass) {
+      setFormError("Select a Sabbath school class for this member.");
+      return;
+    }
+    const duplicate = members.find((member) =>
+      member.firstName?.trim().toLocaleLowerCase() === form.firstName.trim().toLocaleLowerCase() &&
+      member.surname?.trim().toLocaleLowerCase() === form.surname.trim().toLocaleLowerCase() &&
+      member.dateOfBirth === form.dateOfBirth &&
+      Boolean(form.dateOfBirth),
+    );
+    if (duplicate) {
+      setFormError(`A possible matching record already exists (${duplicate.memberId}). Check the register before adding another.`);
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      const memberRef = doc(collection(db, "members"));
+      const memberId = `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
+      await setDoc(memberRef, {
+        memberId,
+        firstName: form.firstName.trim(),
+        middleName: form.middleName.trim(),
+        surname: form.surname.trim(),
+        gender: form.gender,
+        dateOfBirth: form.dateOfBirth,
+        category,
+        sabbathClass,
+        isStudent: form.isStudent,
+        isWorker: form.isWorker,
+        isApprentice: form.isApprentice,
+        phone: form.phone.trim(),
+        email: form.email.trim(),
+        community: form.community.trim(),
+        branch: form.branch.trim(),
+        department: form.department.trim(),
+        position: form.position === "Other" ? form.otherPosition.trim() : form.position,
+        program: form.educationLevel && form.educationLevel !== "None" ? form.program.trim() : "",
+        educationLevel: form.educationLevel,
+        maritalStatus: form.maritalStatus,
+        employmentStatus: form.employmentStatus,
+        occupation: form.occupation.trim(),
+        churchStatus: form.churchStatus,
+        membershipDate: form.membershipDate || null,
+        createdAt: serverTimestamp(),
+        createdBy: user.uid,
+      });
+      setShowForm(false);
+    } catch (error) {
+      const message = error.code === "permission-denied"
+        ? "Firestore blocked this save. Publish the latest firestore.rules and confirm your account has permission to manage members."
+        : error.message;
+      setFormError(`Could not save this member: ${message}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAssignGroup(memberId, category) {
+    setUpdatingMemberId(memberId);
+    setMemberNotice("");
+    setDataError("");
+    try {
+      const member = members.find((record) => record.id === memberId);
+      await updateDoc(doc(db, "members", memberId), {
+        category,
+        sabbathClass: category === "Sabbath school" ? getMemberSabbathClass(member || {}) : "",
+      });
+      setMemberNotice("Church group updated.");
+    } catch (error) {
+      setDataError(`Could not update this member's church group: ${error.message}`);
+    } finally {
+      setUpdatingMemberId("");
+    }
+  }
+
+  async function handleAssignSabbathClass(memberId, sabbathClass) {
+    setUpdatingMemberId(memberId);
+    setMemberNotice("");
+    setDataError("");
+    try {
+      await updateDoc(doc(db, "members", memberId), { sabbathClass });
+      setMemberNotice("Sabbath school class updated.");
+    } catch (error) {
+      setDataError(`Could not update Sabbath school class: ${error.message}`);
+    } finally {
+      setUpdatingMemberId("");
+    }
+  }
+
+  async function handleUpdateMemberStatus(memberId, field, value) {
+    setUpdatingMemberId(memberId);
+    setMemberNotice("");
+    setDataError("");
+    try {
+      await updateDoc(doc(db, "members", memberId), { [field]: value });
+      setMemberNotice("Member status updated.");
+    } catch (error) {
+      setDataError(`Could not update member status: ${error.message}`);
+    } finally {
+      setUpdatingMemberId("");
+    }
+  }
+
+  async function handleCreateTeamMember(account) {
+    setTeamBusy(true);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      const { createTeamUser, sendTeamPasswordReset } = await import("./team.js");
+      const created = await createTeamUser({
+        displayName: account.displayName.trim(),
+        email: account.email.trim(),
+        role: account.role,
+      });
+      try {
+        await sendTeamPasswordReset(created.email);
+        setTeamNotice(`Account created. A password setup link was sent to ${created.email}.`);
+      } catch (error) {
+        setTeamNotice(`Account created for ${created.email}, but the password link could not be sent (${error.message}). Use “Send password link” below to retry.`);
+      }
+      return true;
+    } catch (error) {
+      const message = error.code === "functions/already-exists"
+        ? "An account with this email address already exists."
+        : error.code === "functions/permission-denied"
+          ? "Only a Super Administrator can create team accounts."
+          : error.message;
+      setTeamError(`Could not create team account: ${message}`);
+      return false;
+    } finally {
+      setTeamBusy(false);
+    }
+  }
+
+  async function handleResendTeamInvite(uid, email) {
+    setTeamBusyUid(uid);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      const { sendTeamPasswordReset } = await import("./team.js");
+      await sendTeamPasswordReset(email);
+      setTeamNotice(`Password setup link sent to ${email}.`);
+    } catch (error) {
+      setTeamError(`Could not send a password setup link to ${email}: ${error.message}`);
+    } finally {
+      setTeamBusyUid("");
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      await signOut(auth);
+      setMembers([]);
+      setVisitorRecords([]);
+      setFinancialRecords([]);
+      setAttendanceEvents([]);
+      setActivePage("Dashboard");
+    } catch (error) {
+      setAuthError(`Could not sign out: ${error.message}`);
+    }
+  }
+
+  if (authLoading) {
+    return <main className="loading-screen"><div className="loading-mark"><BookOpen size={22} /></div><span>Preparing your workspace…</span></main>;
+  }
+  if (!user) {
+    return <LoginScreen onLogin={handleLogin} error={authError} busy={authBusy} />;
+  }
+  if (dbLoading) {
+    return <main className="loading-screen"><div className="loading-mark"><BookOpen size={22} /></div><span>Preparing your workspace…</span></main>;
+  }
+  if (!profile) {
+    return (
+      <main className="access-page">
+        <div className="access-card">
+          <div className="brand-mark"><ShieldCheck size={22} /></div>
+          <h1>Account access pending</h1>
+          <p>You are signed in, but an administrator has not assigned your system role yet. For the protection of member information, access is limited until your account is approved.</p>
+          {dataError && <p className="form-error" role="alert">{dataError}</p>}
+          <button className="button button-primary" onClick={handleSignOut}>Sign out</button>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      {sidebarOpen && <button className="mobile-backdrop" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+        <div className="brand-lockup sidebar-brand">
+          <div className="brand-mark"><BookOpen size={21} /></div>
+          <div><strong>BranchPastor</strong><span>CHURCH MANAGEMENT</span></div>
+          <button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={19} /></button>
+        </div>
+        <div className="church-switcher">
+          <div className="church-avatar">O</div>
+          <div><strong>Obuasi Church</strong><span>Church office</span></div>
+          <ChevronDown size={16} />
+        </div>
+        <span className="nav-heading">MAIN MENU</span>
+        <nav className="main-nav" aria-label="Main navigation">
+          <button className={activePage === "Dashboard" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Dashboard"); setSidebarOpen(false); }}>
+            <LayoutDashboard size={18} /><span>Dashboard</span>
+          </button>
+          <button className={activePage === "Membership" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Membership"); setSidebarOpen(false); }}>
+            <Users size={18} /><span>Membership</span><span className="nav-count">{members.length}</span>
+          </button>
+          <button className={activePage === "Attendance" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Attendance"); setSidebarOpen(false); }}>
+            <CalendarCheck2 size={18} /><span>Attendance</span>
+          </button>
+          {["super_admin", "church_admin"].includes(profile.role) && (
+            <button className={activePage === "Finance" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Finance"); setSidebarOpen(false); }}>
+              <CircleDollarSign size={18} /><span>Finance</span>
+            </button>
+          )}
+          <button className={activePage === "Visitors" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Visitors"); setSidebarOpen(false); }}>
+            <Users size={18} /><span>Visitors</span>
+          </button>
+          <button className={activePage === "SMS portal" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("SMS portal"); setSidebarOpen(false); }}>
+            <MessageCircle size={18} /><span>SMS portal</span>
+          </button>
+          <button className={activePage === "Reports" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Reports"); setSidebarOpen(false); }}>
+            <FileText size={18} /><span>Reports</span>
+          </button>
+          <button className={activePage === "Settings" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Settings"); setSidebarOpen(false); }}>
+            <Settings size={18} /><span>Settings</span>
+          </button>
+          {profile.role === "super_admin" && (
+            <button className={activePage === "Manage users" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Manage users"); setSidebarOpen(false); }}>
+              <UserPlus size={18} /><span>Manage users</span>
+            </button>
+          )}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="help-card"><div className="help-card-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>Ask your church administrator</span></div></div>
+          <div className="user-card">
+            <div className="user-avatar">{(profile.displayName || user.email || "U")[0].toUpperCase()}</div>
+            <div className="user-detail"><strong>{profile.displayName || user.email}</strong><span>{ROLE_LABELS[profile.role] || "Team member"}</span></div>
+            <button className="icon-button signout-button" onClick={handleSignOut} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
+          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activePage}</strong></div>
+          <div className="topbar-right">
+            <span className="secure-label"><ShieldCheck size={15} /> Secure workspace</span>
+            <div className="topbar-divider" />
+            <span className="topbar-date">{new Intl.DateTimeFormat("en-GH", { weekday: "short", day: "numeric", month: "short", year: "numeric" }).format(new Date())}</span>
+            <div className="topbar-avatar">{(profile.displayName || user.email || "U")[0].toUpperCase()}</div>
+          </div>
+        </header>
+
+        <div className="page-wrap">
+          {dataError && <div className="notice-error" role="alert">{dataError}</div>}
+          {activePage === "Manage users" && profile.role === "super_admin" ? (
+            <TeamManagement
+              members={teamMembers}
+              loading={teamLoading}
+              currentUserId={user.uid}
+              onCreate={handleCreateTeamMember}
+              onResendInvite={handleResendTeamInvite}
+              busy={teamBusy}
+              busyUid={teamBusyUid}
+              notice={teamNotice}
+              error={teamError}
+            />
+          ) : ["Attendance", "Finance", "Reports"].includes(activePage) ? (
+            <ChurchManagement
+              db={db}
+              user={user}
+              profile={profile}
+              members={members}
+              section={activePage}
+              focusService={focusService}
+            />
+          ) : activePage === "Visitors" ? (
+            <VisitorsPage db={db} user={user} profile={profile} />
+          ) : ["SMS portal", "Settings"].includes(activePage) ? (
+            <ModuleStatusPage page={activePage} />
+          ) : activePage === "Dashboard" ? (
+            <>
+              <section className="welcome-row">
+                <div>
+                  <span className="eyebrow"><Sparkles size={13} /> YOUR CHURCH COMMUNITY</span>
+                  <h1>Good day{profile.displayName ? `, ${profile.displayName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1>
+                  <p>Here’s what’s happening across your church community.</p>
+                </div>
+                {canEdit && <button className="button button-primary" onClick={() => { setFormError(""); setShowForm(true); }}><Plus size={17} /> Add a member</button>}
+              </section>
+              <section className="quick-actions-section" aria-label="Dashboard quick actions">
+                <div className="quick-actions-heading">
+                  <div><h2>Quick actions</h2><p>Pick up where your ministry needs you.</p></div>
+                </div>
+                <div className="quick-actions-grid">
+                  <button
+                    className="quick-action-card quick-action-card-green"
+                    onClick={() => { setFormError(""); setShowForm(true); }}
+                    disabled={!canEdit}
+                    title={!canEdit ? "Your role cannot add members" : undefined}
+                  >
+                    <span className="quick-action-icon quick-action-green"><Plus size={18} /></span>
+                    <span><strong>Add Member</strong><small>Register someone new</small></span>
+                    <ArrowUpRight size={15} className="quick-action-arrow" />
+                  </button>
+                  <button
+                    className="quick-action-card quick-action-card-amber"
+                    onClick={() => setActivePage("Finance")}
+                    disabled={!canManageFinances}
+                    title={!canManageFinances ? "Finance access is limited to church administrators" : undefined}
+                  >
+                    <span className="quick-action-icon quick-action-amber"><CircleDollarSign size={18} /></span>
+                    <span><strong>Record Finance</strong><small>Welfare, dues, income or expense</small></span>
+                    <ArrowUpRight size={15} className="quick-action-arrow" />
+                  </button>
+                  <button
+                    className="quick-action-card quick-action-card-blue"
+                    onClick={() => { setFocusService((current) => current + 1); setActivePage("Attendance"); }}
+                    disabled={!canManageChurchRecords}
+                    title={!canManageChurchRecords ? "Your role cannot record attendance" : undefined}
+                  >
+                    <span className="quick-action-icon quick-action-blue"><CalendarCheck2 size={18} /></span>
+                    <span><strong>New Service</strong><small>Start an attendance record</small></span>
+                    <ArrowUpRight size={15} className="quick-action-arrow" />
+                  </button>
+                  <button
+                    className="quick-action-card quick-action-card-purple"
+                    onClick={() => setActivePage("SMS portal")}
+                  >
+                    <span className="quick-action-icon quick-action-purple"><MessageCircle size={18} /></span>
+                    <span><strong>Send SMS</strong><small>Open the SMS portal</small></span>
+                    <ArrowUpRight size={15} className="quick-action-arrow" />
+                  </button>
+                </div>
+              </section>
+              <section className="stat-grid" aria-label="Church statistics">
+                <StatCard label="Total members" value={membersLoading ? "…" : members.length} note="Registered in your church" icon={Users} tone="green" />
+                <StatCard label="Total visitors" value={visitorsLoading ? "…" : visitorRecords.length} note="All recorded visitors" icon={Users} tone="blue" />
+                <StatCard
+                  label="Total income"
+                  value={canManageFinances ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalIncome)) : "Private"}
+                  note={canManageFinances ? "All recorded income" : "Finance access restricted"}
+                  icon={CircleDollarSign}
+                  tone="green"
+                />
+                <StatCard
+                  label="Total expenses"
+                  value={canManageFinances ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalExpenses)) : "Private"}
+                  note={canManageFinances ? "All recorded expenses" : "Finance access restricted"}
+                  icon={CircleDollarSign}
+                  tone="amber"
+                />
+              </section>
+
+              <section className="overview-grid">
+                <FinancialOverviewChart
+                  data={dashboardAnalytics.financeByMonth}
+                  canView={canManageFinances}
+                  loading={financialLoading}
+                />
+                <AttendanceTrendChart data={dashboardAnalytics.attendanceByMonth} loading={attendanceLoading} />
+              </section>
+
+              <section className="overview-grid dashboard-lower-grid">
+                <UpcomingBirthdaysPanel birthdays={dashboardAnalytics.birthdays} />
+                <article className="panel schools-panel">
+                  <div className="panel-heading">
+                    <div><h2>Recent visitors</h2><p>People who have joined a service</p></div>
+                    <button className="text-button" onClick={() => setActivePage("Visitors")}>View visitors <ArrowUpRight size={15} /></button>
+                  </div>
+                  {visitorsLoading ? (
+                    <div className="table-state">Loading visitors…</div>
+                  ) : visitorRecords.length ? (
+                    <div className="school-list">
+                      {[...visitorRecords].sort((a, b) => (b.visitDate || "").localeCompare(a.visitDate || "")).slice(0, 5).map((visitor) => (
+                        <div className="visitor-row" key={visitor.id}>
+                          <div className="school-monogram mono-0">{(visitor.firstName || "?")[0].toUpperCase()}</div>
+                          <div className="school-info"><strong>{[visitor.firstName, visitor.surname].filter(Boolean).join(" ")}</strong><span>{visitor.visitDate || "Visit date not recorded"}{visitor.community ? ` · ${visitor.community}` : ""}</span></div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <EmptyState title="No visitors recorded yet" detail="Visitor details will appear here after they are added." />}
+                </article>
+              </section>
+
+              <section className="panel register-panel">
+                <div className="panel-heading register-heading">
+                  <div><h2>Recently added members</h2><p>Welcome to our newest church members</p></div>
+                  <button className="text-button" onClick={() => setActivePage("Membership")}>View membership <ArrowUpRight size={15} /></button>
+                </div>
+                <MemberTable
+                  members={[...members].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 5)}
+                  loading={membersLoading}
+                  compact
+                  canEdit={canEdit}
+                  onAssignGroup={handleAssignGroup}
+                  onAssignSabbathClass={handleAssignSabbathClass}
+                  onUpdateMemberStatus={handleUpdateMemberStatus}
+                />
+              </section>
+            </>
+          ) : (
+            <>
+              <section className="welcome-row members-welcome">
+                <div>
+                  <span className="eyebrow">YOUR CHURCH COMMUNITY</span>
+                  <h1>Membership register</h1>
+                  <p>Manage church members, contact information, and church groups.</p>
+                </div>
+                {canEdit && <button className="button button-primary" onClick={() => { setFormError(""); setShowForm(true); }}><Plus size={17} /> Add a member</button>}
+              </section>
+              {legacyGroupCount > 0 && activePage === "Membership" && (
+                <div className="notice-warning">
+                  {legacyGroupCount} existing {legacyGroupCount === 1 ? "member has" : "members have"} an older group category. Their records are preserved; assign each member a current church group below.
+                </div>
+              )}
+              {memberNotice && <div className="team-success member-notice" role="status">{memberNotice}</div>}
+              <section className="membership-stat-grid" aria-label="Member status totals">
+                <StatCard label="Total students" value={membersLoading ? "…" : memberStatusTotals.students} note="Members marked as students" icon={BookOpen} tone="blue" />
+                <StatCard label="Total workers" value={membersLoading ? "…" : memberStatusTotals.workers} note="Members marked as workers" icon={Briefcase} tone="green" />
+                <StatCard label="Total apprentices" value={membersLoading ? "…" : memberStatusTotals.apprentices} note="Members marked as apprentices" icon={Wrench} tone="amber" />
+              </section>
+              <section className="panel members-panel">
+                <div className="member-toolbar">
+                  <div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, branch, community…" aria-label="Search members" /></div>
+                  <label className="filter-select"><span className="sr-only">Filter by church group</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option>All categories</option>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}{legacyCategories.map((category) => <option key={category} value={category}>Needs group: {category}</option>)}</select><ChevronDown size={15} /></label>
+                  <label className="filter-select"><span className="sr-only">Filter by age group</span><select value={ageFilter} onChange={(event) => setAgeFilter(event.target.value)}><option value="all">All age groups</option><option value="children">Children (1–17)</option><option value="youth">Youth (18–30)</option></select><ChevronDown size={15} /></label>
+                  <label className="filter-select"><span className="sr-only">Filter by gender</span><select value={genderFilter} onChange={(event) => setGenderFilter(event.target.value)}><option value="all">All genders</option><option value="men">Men</option><option value="women">Women</option></select><ChevronDown size={15} /></label>
+                  <span className="result-count">{filteredMembers.length} {filteredMembers.length === 1 ? "member" : "members"}</span>
+                </div>
+                <MemberTable
+                  members={filteredMembers}
+                  loading={membersLoading}
+                  canEdit={canEdit}
+                  onAssignGroup={handleAssignGroup}
+                  onAssignSabbathClass={handleAssignSabbathClass}
+                  onUpdateMemberStatus={handleUpdateMemberStatus}
+                  updatingMemberId={updatingMemberId}
+                />
+              </section>
+            </>
+          )}
+          <footer className="page-footer"><span>Made with care for your church community</span><span>BranchPastor <i>·</i> Church management</span></footer>
+        </div>
+      </main>
+      {showForm && <MemberForm onClose={() => setShowForm(false)} onSave={handleSaveMember} saving={saving} error={formError} />}
+    </div>
+  );
+}
+
+function EmptyState({ title, detail }) {
+  return <div className="empty-state"><div className="empty-icon"><Users size={20} /></div><strong>{title}</strong><p>{detail}</p></div>;
+}
+
+function ModuleStatusPage({ page }) {
+  const details = {
+    "SMS portal": {
+      icon: MessageCircle,
+      eyebrow: "CHURCH COMMUNICATIONS",
+      title: "SMS portal",
+      description: "Bulk messaging is not connected yet. No messages will be sent until an SMS provider and consent-aware recipient workflow are configured.",
+    },
+    Settings: {
+      icon: Settings,
+      eyebrow: "WORKSPACE PREFERENCES",
+      title: "Settings",
+      description: "Church profile, branch, and system preferences are not configurable here yet.",
+    },
+  }[page];
+  const Icon = details.icon;
+
+  return (
+    <>
+      <section className="welcome-row members-welcome">
+        <div>
+          <span className="eyebrow">{details.eyebrow}</span>
+          <h1>{details.title}</h1>
+          <p>Church workspace</p>
+        </div>
+      </section>
+      <section className="panel module-status-panel">
+        <div className="management-heading-icon"><Icon size={20} /></div>
+        <h2>{details.title} module</h2>
+        <p>{details.description}</p>
+        <span className="module-status-tag">Not set up yet</span>
+      </section>
+    </>
+  );
+}
+
+function MemberTable({
+  members,
+  loading,
+  compact = false,
+  canEdit = false,
+  onAssignGroup,
+  onAssignSabbathClass,
+  onUpdateMemberStatus,
+  updatingMemberId = "",
+}) {
+  if (loading) return <div className="table-state">Loading member records…</div>;
+  if (!members.length) {
+    return <EmptyState title="A new beginning" detail="Once you register church members, their details will appear here." />;
+  }
+  return (
+    <div className="table-scroll">
+      <table className={compact ? "member-table compact-table" : "member-table"}>
+        <thead><tr><th>MEMBER</th><th>STATUS</th><th>CHURCH GROUP</th><th>SABBATH CLASS</th><th className="member-extra-column">POSITION</th><th className="member-extra-column">PROGRAM</th><th className="member-extra-column">EDUCATION LEVEL</th><th className="member-extra-column">MARITAL STATUS</th><th className="member-extra-column">EMPLOYMENT</th><th className="member-extra-column">OCCUPATION</th><th className="member-extra-column">CHURCH STATUS</th><th>BRANCH / DEPARTMENT</th><th>COMMUNITY</th><th>AGE</th></tr></thead>
+        <tbody>
+          {members.map((member) => (
+            <tr key={member.id}>
+              <td><div className="member-cell"><div className={`member-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</div><div><strong>{memberName(member) || "Unnamed member"}</strong><span>{member.memberId || "ID pending"}</span></div></div></td>
+              <td>
+                {canEdit && !compact ? (
+                  <div className="member-status-inline">
+                    {MEMBER_STATUSES.map(({ field, label }) => (
+                      <label key={field}>
+                        <input
+                          type="checkbox"
+                          checked={member[field] === true}
+                          disabled={updatingMemberId === member.id}
+                          aria-label={`${label} status for ${memberName(member)}`}
+                          onChange={(event) => onUpdateMemberStatus(member.id, field, event.target.checked)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="member-status-pills">
+                    {MEMBER_STATUSES.filter(({ field }) => member[field] === true).map(({ field, label }) => (
+                      <span className="member-status-pill" key={field}>{label}</span>
+                    ))}
+                    {!MEMBER_STATUSES.some(({ field }) => member[field] === true) && <span>Not recorded</span>}
+                  </div>
+                )}
+              </td>
+              <td>
+                {canEdit && !compact && !getMemberGroup(member) ? (
+                  <select
+                    className="group-assignment-select"
+                    aria-label={`Assign church group for ${memberName(member)}`}
+                    value={member.category || ""}
+                    disabled={updatingMemberId === member.id}
+                    onChange={(event) => onAssignGroup(member.id, event.target.value)}
+                  >
+                    <option value={member.category || ""}>{member.category ? `Needs group: ${member.category}` : "Unassigned — choose a group"}</option>
+                    {CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+                  </select>
+                ) : (
+                  <span className={`category-pill ${categoryClass(getMemberGroup(member))}`}>
+                    {getMemberGroup(member) || "Unassigned"}
+                  </span>
+                )}
+              </td>
+              <td>
+                {getMemberGroup(member) === "Sabbath school" ? (
+                  canEdit && !compact ? (
+                    <select
+                      className="group-assignment-select"
+                      aria-label={`Assign Sabbath school class for ${memberName(member)}`}
+                      value={getMemberSabbathClass(member)}
+                      disabled={updatingMemberId === member.id}
+                      onChange={(event) => onAssignSabbathClass(member.id, event.target.value)}
+                    >
+                      <option value="">Select class</option>
+                      {SABBATH_SCHOOL_CLASSES.map((className) => <option key={className}>{className}</option>)}
+                    </select>
+                  ) : getMemberSabbathClass(member) || "Class not selected"
+                ) : "—"}
+              </td>
+              <td className="member-extra-column">{member.position || "—"}</td>
+              <td className="member-extra-column">{member.educationLevel && member.educationLevel !== "None" ? member.program || "—" : "—"}</td>
+              <td className="member-extra-column">{member.educationLevel || "—"}</td>
+              <td className="member-extra-column">{member.maritalStatus || "—"}</td>
+              <td className="member-extra-column">{member.employmentStatus || "—"}</td>
+              <td className="member-extra-column">{member.occupation || "—"}</td>
+              <td className="member-extra-column">{member.churchStatus || "—"}</td>
+              <td><div className="school-cell"><strong>{member.branch || "Church branch not recorded"}</strong><span>{member.department || "No department recorded"}</span></div></td>
+              <td className="community-cell">{member.community || "—"}</td>
+              <td className="age-cell">{getAge(member.dateOfBirth) ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!compact && <div className="table-footer"><span>Showing {members.length} {members.length === 1 ? "member" : "members"}</span><span><ArrowDownRight size={14} /> Changes update automatically</span></div>}
+    </div>
+  );
+}
