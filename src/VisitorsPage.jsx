@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { CalendarDays, MapPin, Plus, Search, Users } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
+import { withWorkspace, workspaceCollection } from "./workspace.js";
 
 const WRITER_ROLES = new Set([
   "super_admin",
@@ -35,7 +36,7 @@ function Field({ label, children, required = false }) {
   );
 }
 
-export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHURCH_SETTINGS }) {
+export default function VisitorsPage({ db, user, profile, workspaceId = "", settings = DEFAULT_CHURCH_SETTINGS }) {
   const [visitors, setVisitors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -94,7 +95,7 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
     if (!db || !user) return undefined;
     setLoading(true);
     return onSnapshot(
-      collection(db, "visitors"),
+      workspaceCollection(db, "visitors", workspaceId),
       (snapshot) => {
         setVisitors(snapshot.docs.map((record) => ({
           id: record.id,
@@ -107,7 +108,7 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
         setLoading(false);
       },
     );
-  }, [db, user]);
+  }, [db, user, workspaceId]);
 
   useEffect(() => {
     if (!db || !selectedVisitorId || !canWrite) {
@@ -119,7 +120,10 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
     setInteractions([]);
     setInteractionError("");
     return onSnapshot(
-      query(collection(db, "visitor_interactions"), where("visitorId", "==", selectedVisitorId)),
+      query(
+        workspaceCollection(db, "visitor_interactions", workspaceId),
+        where("visitorId", "==", selectedVisitorId),
+      ),
       (snapshot) => {
         setInteractions(snapshot.docs.map((record) => ({ id: record.id, ...record.data() })));
         setInteractionsLoading(false);
@@ -129,7 +133,7 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
         setInteractionsLoading(false);
       },
     );
-  }, [db, selectedVisitorId, canWrite]);
+  }, [db, selectedVisitorId, canWrite, workspaceId]);
 
   async function submit(event) {
     event.preventDefault();
@@ -141,7 +145,7 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
     setError("");
     setNotice("");
     try {
-      await setDoc(doc(collection(db, "visitors")), {
+      await setDoc(doc(collection(db, "visitors")), withWorkspace(workspaceId, {
         firstName: form.firstName.trim(),
         surname: form.surname.trim(),
         phone: form.phone.trim(),
@@ -153,7 +157,7 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
         status: "New",
         createdAt: serverTimestamp(),
         createdBy: user.uid,
-      });
+      }));
       setForm({
         firstName: "",
         surname: "",
@@ -197,14 +201,14 @@ export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHU
     setInteractionError("");
     setNotice("");
     try {
-      await setDoc(doc(collection(db, "visitor_interactions")), {
+      await setDoc(doc(collection(db, "visitor_interactions")), withWorkspace(workspaceId, {
         visitorId: selectedVisitor.id,
         date: interactionForm.date,
         type: interactionForm.type,
         summary: interactionForm.summary.trim(),
         createdAt: serverTimestamp(),
         createdBy: user.uid,
-      });
+      }));
       setInteractionForm({ date: todayString(), type: "Phone call", summary: "" });
       setNotice("Follow-up interaction recorded.");
     } catch (saveError) {

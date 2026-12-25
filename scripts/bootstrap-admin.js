@@ -148,7 +148,7 @@ async function main() {
 
   stdout.write("First administrator is set up successfully.\n");
   stdout.write(`Sign-in email: ${email}\n`);
-  stdout.write("You can now sign in to the BranchPastor app.\n");
+  stdout.write("You can now sign in to the KAMOG app.\n");
 }
 
 main().catch((error) => {

@@ -24,37 +24,57 @@ async function recalculateMembershipActivityStatuses(memberIds, now = new Date()
   const activityWindow = getMembershipActivityWindow(todayKey);
   if (!activityWindow) return;
   const { from, to } = activityWindow;
-  const [attendanceSnapshot, financeSnapshot, settingsSnapshot] = await Promise.all([
+
+  const memberSnapshots = await Promise.all(ids.map((memberId) => db.doc(`members/${memberId}`).get()));
+  const membersByWorkspace = new Map();
+  for (const snapshot of memberSnapshots) {
+    if (!snapshot.exists) continue;
+    const rawWorkspaceId = snapshot.get("workspaceId");
+    const workspaceId = typeof rawWorkspaceId === "string" ? rawWorkspaceId : "";
+    if (!membersByWorkspace.has(workspaceId)) membersByWorkspace.set(workspaceId, []);
+    membersByWorkspace.get(workspaceId).push(snapshot);
+  }
+  if (!membersByWorkspace.size) return;
+
+  const [attendanceSnapshot, financeSnapshot] = await Promise.all([
     db.collection("attendance_events").where("date", ">=", from).where("date", "<=", to).get(),
     db.collection("financial_transactions").where("date", ">=", from).where("date", "<=", to).get(),
-    db.doc("church_settings/main").get(),
   ]);
-  const attendanceEvents = attendanceSnapshot.docs.map((document) => document.data());
-  const financialRecords = financeSnapshot.docs.map((document) => document.data());
-  const configuredCategories = settingsSnapshot.data()?.financeCategories;
-  const financeCategories = new Map(
-    Array.isArray(configuredCategories)
-      ? configuredCategories.map((category) => [category.id, category])
-      : [],
-  );
+  const allAttendance = attendanceSnapshot.docs.map((document) => document.data());
+  const allFinance = financeSnapshot.docs.map((document) => document.data());
 
-  await Promise.all(ids.map(async (memberId) => {
-    const memberRef = db.doc(`members/${memberId}`);
-    const calculatedStatus = getMembershipActivityStatus(
-      memberId,
-      attendanceEvents,
-      financialRecords,
-      financeCategories,
-      to,
+  await Promise.all([...membersByWorkspace.entries()].map(async ([workspaceId, snapshots]) => {
+    const settingsSnapshot = await db.doc(`church_settings/${workspaceId || "main"}`).get();
+    const configuredCategories = settingsSnapshot.data()?.financeCategories;
+    const financeCategories = new Map(
+      Array.isArray(configuredCategories)
+        ? configuredCategories.map((category) => [category.id, category])
+        : [],
     );
-    await db.runTransaction(async (transaction) => {
-      const memberSnapshot = await transaction.get(memberRef);
-      if (
-        !memberSnapshot.exists ||
-        memberSnapshot.get("membershipStatus") === "Left" ||
-        memberSnapshot.get("membershipStatus") === calculatedStatus
-      ) return;
-      transaction.update(memberRef, { membershipStatus: calculatedStatus });
+    const inWorkspace = (record) => workspaceId
+      ? record.workspaceId === workspaceId
+      : !record.workspaceId;
+    const attendanceEvents = allAttendance.filter(inWorkspace);
+    const financialRecords = allFinance.filter(inWorkspace);
+
+    await Promise.all(snapshots.map(async (memberSnapshot) => {
+      const memberRef = memberSnapshot.ref;
+      const calculatedStatus = getMembershipActivityStatus(
+        memberSnapshot.id,
+        attendanceEvents,
+        financialRecords,
+        financeCategories,
+        to,
+      );
+      await db.runTransaction(async (transaction) => {
+        const current = await transaction.get(memberRef);
+        if (
+          !current.exists ||
+          current.get("membershipStatus") === "Left" ||
+          current.get("membershipStatus") === calculatedStatus
+        ) return;
+        transaction.update(memberRef, { membershipStatus: calculatedStatus });
+      });
     });
   }));
 }
@@ -133,6 +153,16 @@ export const createTeamUser = onCall(
       );
     }
 
+    const callerWorkspaceId = typeof caller.get("workspaceId") === "string"
+      ? caller.get("workspaceId")
+      : "";
+    const callerWorkspaceName = typeof caller.get("workspaceName") === "string"
+      ? caller.get("workspaceName")
+      : "";
+    const callerRegion = typeof caller.get("region") === "string"
+      ? caller.get("region")
+      : "";
+
     const { displayName, email, role } = request.data ?? {};
     if (
       typeof displayName !== "string" ||
@@ -196,6 +226,13 @@ export const createTeamUser = onCall(
         role,
         createdAt: FieldValue.serverTimestamp(),
         createdBy: request.auth.uid,
+        ...(callerWorkspaceId
+          ? {
+              workspaceId: callerWorkspaceId,
+              workspaceName: callerWorkspaceName,
+              region: callerRegion,
+            }
+          : {}),
       });
     } catch (error) {
       console.error("Could not save the team account profile.", {

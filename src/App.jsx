@@ -10,15 +10,22 @@ import {
   writeBatch,
 } from "firebase/firestore";
 import {
+  createUserWithEmailAndPassword,
+  deleteUser,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
+  updateProfile,
 } from "firebase/auth";
 import {
   Activity,
+  AlertCircle,
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
   Briefcase,
+  Building2,
   BookOpen,
   CalendarCheck2,
   ChevronDown,
@@ -27,11 +34,15 @@ import {
   Cake,
   Download,
   Eye,
+  EyeOff,
   FileText,
   CalendarDays,
   LayoutDashboard,
+  Loader2,
+  Lock,
   LogOut,
   Mail,
+  MapPin,
   Menu,
   MessageCircle,
   Plus,
@@ -46,6 +57,7 @@ import {
   Trash2,
   Users,
   UserPlus,
+  UserRound,
   UserRoundX,
   Wrench,
   X,
@@ -55,7 +67,21 @@ import ChurchManagement from "./ChurchManagement.jsx";
 import VisitorsPage from "./VisitorsPage.jsx";
 import ChurchSettingsPage from "./ChurchSettingsPage.jsx";
 import ReportsPage from "./ReportsPage.jsx";
+import BranchesPage from "./BranchesPage.jsx";
 import { DEFAULT_CHURCH_SETTINGS, normalizeChurchSettings } from "./churchSettings.js";
+import {
+  ACCESS_LEVELS,
+  GHANA_REGIONS,
+  accessCollection,
+  accessLevelMeta,
+  memberMatchesBranch,
+  normalizeAccessLevel,
+  normalizeName,
+  regionWorkspaceName,
+  withWorkspace,
+  workspaceCollection,
+  workspaceSettingsId,
+} from "./workspace.js";
 import { getMembershipActivityStatus } from "../functions/membershipActivity.js";
 
 const CATEGORIES = [
@@ -560,7 +586,7 @@ function exportMembersCsv(members, duesGroups) {
   const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `branchpastor-members-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `kamog-members-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -644,67 +670,401 @@ function printMemberIdCard() {
   window.print();
 }
 
-function LoginScreen({ onLogin, error, busy }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, notice, busy }) {
+  const [mode, setMode] = useState("login");
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginForm, setLoginForm] = useState({ email: "", password: "" });
+  const [signupForm, setSignupForm] = useState({
+    displayName: "",
+    region: "",
+    workspaceName: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const [localError, setLocalError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const isSignup = mode === "signup";
+  const formError = localError || error;
+
+  function switchMode(nextMode) {
+    setMode(nextMode);
+    setLocalError("");
+    setShowPassword(false);
+    onClearError?.();
+  }
+
+  function updateSignup(field, value) {
+    setSignupForm((current) => {
+      const next = { ...current, [field]: value };
+      if (field === "region") {
+        const previousAutoName = current.region ? regionWorkspaceName(current.region) : "";
+        if (!current.workspaceName || current.workspaceName === previousAutoName) {
+          next.workspaceName = regionWorkspaceName(value);
+        }
+      }
+      return next;
+    });
+  }
+
+  async function requestPasswordReset() {
+    setResetBusy(true);
+    try {
+      await onResetPassword?.(loginForm.email);
+    } finally {
+      setResetBusy(false);
+    }
+  }
 
   function submit(event) {
     event.preventDefault();
-    onLogin(email.trim(), password);
+    setLocalError("");
+    if (!isSignup) {
+      onLogin(loginForm.email.trim(), loginForm.password);
+      return;
+    }
+    if (!signupForm.region) {
+      setLocalError("Choose your region to create the workspace.");
+      return;
+    }
+    if (signupForm.displayName.trim().length < 2) {
+      setLocalError("Enter your full name.");
+      return;
+    }
+    if (signupForm.workspaceName.trim().length < 3) {
+      setLocalError("Enter a workspace name with at least 3 characters.");
+      return;
+    }
+    if (signupForm.password.length < 8) {
+      setLocalError("Choose a password with at least 8 characters.");
+      return;
+    }
+    if (signupForm.password !== signupForm.confirmPassword) {
+      setLocalError("The passwords do not match.");
+      return;
+    }
+    onSignup({
+      region: signupForm.region,
+      workspaceName: signupForm.workspaceName.trim(),
+      displayName: signupForm.displayName.trim(),
+      email: signupForm.email.trim(),
+      password: signupForm.password,
+    });
   }
 
   return (
     <main className="login-page">
-      <div className="login-decoration decoration-one" />
-      <div className="login-decoration decoration-two" />
-      <section className="login-card">
-        <div className="brand-lockup">
-          <div className="brand-mark"><BookOpen size={22} /></div>
-          <div>
-            <strong>BranchPastor</strong>
-            <span>CHURCH MANAGEMENT</span>
+      <div className="login-scenery" aria-hidden="true" />
+      <div className="login-stage">
+        <section className={`login-auth-card${isSignup ? " login-auth-card-signup" : ""}`}>
+          <div className="login-form-pane">
+            <div className="login-card">
+              <div className="login-brand-row">
+                <div className="login-brand-lockup">
+                  <img className="login-logo" src="/Logo.png" alt="KAMOG church management emblem" />
+                  <div>
+                    <strong>KAMOG</strong>
+                    <span>CHURCH MANAGEMENT</span>
+                  </div>
+                </div>
+                <span className="login-secure-badge"><ShieldCheck size={13} aria-hidden="true" /> Secure workspace</span>
+              </div>
+
+              <div className="login-intro">
+                <span className="login-kicker"><Sparkles size={12} aria-hidden="true" /> {isSignup ? "START A REGIONAL WORKSPACE" : "WELCOME BACK"}</span>
+                <h1>{isSignup ? "Create your workspace" : "Log in"}</h1>
+                <p>
+                  {isSignup
+                    ? "Choose your region and set up the administrator account for your workspace."
+                    : "Sign in to continue managing your church community."}
+                </p>
+              </div>
+
+              <div className="login-tabs" role="tablist" aria-label="Account access">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!isSignup}
+                  className={`login-tab${!isSignup ? " login-tab-active" : ""}`}
+                  onClick={() => switchMode("login")}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isSignup}
+                  className={`login-tab${isSignup ? " login-tab-active" : ""}`}
+                  onClick={() => switchMode("signup")}
+                >
+                  Create workspace
+                </button>
+              </div>
+
+            {formError && (
+              <div className="login-error" role="alert">
+                <AlertCircle size={16} />
+                <span>{formError}</span>
+              </div>
+            )}
+            {notice && (
+              <div className="login-notice" role="status">
+                <ShieldCheck size={15} />
+                <span>{notice}</span>
+              </div>
+            )}
+
+            <form className="login-form" onSubmit={submit}>
+              {isSignup ? (
+                <>
+                  <div className="login-field-grid">
+                    <label className="login-field">
+                      <span>Your full name</span>
+                      <div className="login-input-wrap">
+                        <UserRound size={16} aria-hidden="true" />
+                        <input
+                          autoComplete="name"
+                          maxLength={100}
+                          value={signupForm.displayName}
+                          onChange={(event) => updateSignup("displayName", event.target.value)}
+                          placeholder="e.g. Kwame Mensah"
+                          required
+                        />
+                      </div>
+                    </label>
+                    <label className="login-field">
+                      <span>Region</span>
+                      <div className="login-input-wrap">
+                        <MapPin size={16} aria-hidden="true" />
+                        <select
+                          value={signupForm.region}
+                          onChange={(event) => updateSignup("region", event.target.value)}
+                          required
+                        >
+                          <option value="">Select region</option>
+                          {GHANA_REGIONS.map((region) => (
+                            <option key={region} value={region}>{region}</option>
+                          ))}
+                        </select>
+                        <ChevronDown size={15} className="login-select-chevron" aria-hidden="true" />
+                      </div>
+                    </label>
+                  </div>
+                  <label className="login-field">
+                    <span>Workspace name</span>
+                    <div className="login-input-wrap">
+                      <Building2 size={16} aria-hidden="true" />
+                      <input
+                        maxLength={100}
+                        value={signupForm.workspaceName}
+                        onChange={(event) => updateSignup("workspaceName", event.target.value)}
+                        placeholder="e.g. Ashanti Region Workspace"
+                        required
+                      />
+                    </div>
+                  </label>
+                  <label className="login-field">
+                    <span>Email address</span>
+                    <div className="login-input-wrap">
+                      <Mail size={16} aria-hidden="true" />
+                      <input
+                        autoComplete="email"
+                        type="email"
+                        maxLength={254}
+                        value={signupForm.email}
+                        onChange={(event) => updateSignup("email", event.target.value)}
+                        placeholder="you@kamog.org"
+                        required
+                      />
+                    </div>
+                  </label>
+                  <div className="login-field-grid">
+                    <label className="login-field">
+                      <span>Password</span>
+                      <div className="login-input-wrap">
+                        <Lock size={16} aria-hidden="true" />
+                        <input
+                          autoComplete="new-password"
+                          type={showPassword ? "text" : "password"}
+                          minLength={8}
+                          value={signupForm.password}
+                          onChange={(event) => updateSignup("password", event.target.value)}
+                          placeholder="At least 8 characters"
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="login-eye"
+                          onClick={() => setShowPassword((current) => !current)}
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </label>
+                    <label className="login-field">
+                      <span>Confirm password</span>
+                      <div className="login-input-wrap">
+                        <Lock size={16} aria-hidden="true" />
+                        <input
+                          autoComplete="new-password"
+                          type={showPassword ? "text" : "password"}
+                          minLength={8}
+                          value={signupForm.confirmPassword}
+                          onChange={(event) => updateSignup("confirmPassword", event.target.value)}
+                          placeholder="Repeat password"
+                          required
+                        />
+                      </div>
+                    </label>
+                  </div>
+                  <p className="login-hint">
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    You’ll be the workspace administrator and can invite your team afterwards.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <label className="login-field">
+                    <span>Email address</span>
+                    <div className="login-input-wrap">
+                      <Mail size={16} aria-hidden="true" />
+                      <input
+                        id="login-email"
+                        autoComplete="username"
+                        type="email"
+                        value={loginForm.email}
+                        onChange={(event) => setLoginForm((current) => ({ ...current, email: event.target.value }))}
+                        placeholder="you@kamog.org"
+                        required
+                      />
+                    </div>
+                  </label>
+                  <label className="login-field">
+                    <span>Password</span>
+                    <div className="login-input-wrap">
+                      <Lock size={16} aria-hidden="true" />
+                      <input
+                        id="login-password"
+                        autoComplete="current-password"
+                        type={showPassword ? "text" : "password"}
+                        value={loginForm.password}
+                        onChange={(event) => setLoginForm((current) => ({ ...current, password: event.target.value }))}
+                        placeholder="Enter your password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="login-eye"
+                        onClick={() => setShowPassword((current) => !current)}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
+                  </label>
+                  <p className="login-hint">
+                    <ShieldCheck size={13} aria-hidden="true" />
+                    Contact your workspace administrator if you need help signing in.
+                  </p>
+                </>
+              )}
+
+              <button className="button button-primary login-submit" type="submit" disabled={busy}>
+                {busy ? (
+                  <>
+                    <Loader2 className="login-spin" size={16} aria-hidden="true" />
+                    {isSignup ? "Creating workspace…" : "Signing in…"}
+                  </>
+                ) : (
+                  <>
+                    {isSignup ? "Create my workspace" : "Sign in"}
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </>
+                )}
+              </button>
+              {!isSignup && (
+                <button
+                  type="button"
+                  className="login-forgot"
+                  onClick={requestPasswordReset}
+                  disabled={busy || resetBusy}
+                >
+                  {resetBusy ? "Sending reset link…" : "Forgot login or password?"}
+                </button>
+              )}
+            </form>
+
+            <p className="login-switch">
+              {isSignup ? "Already have a workspace?" : "Leading a new region?"}{" "}
+              <button
+                type="button"
+                className="login-link"
+                onClick={() => switchMode(isSignup ? "login" : "signup")}
+              >
+                {isSignup ? "Sign in instead" : "Create a workspace"}
+              </button>
+            </p>
+
+            <div className="login-footnote">
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>Protected member information. Authorized workspace users only.</span>
+            </div>
+            </div>
           </div>
-        </div>
-        <div className="login-intro">
-          <span className="eyebrow">WELCOME BACK</span>
-          <h1>Growing brighter, together.</h1>
-          <p>Sign in to manage your church community.</p>
-        </div>
-        <form className="login-form" onSubmit={submit}>
-          <label htmlFor="login-email">Email address</label>
-          <input
-            id="login-email"
-            autoComplete="username"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@church.org"
-            required
-          />
-          <div className="label-row">
-            <label htmlFor="login-password">Password</label>
-            <span>Contact your administrator if you need help</span>
+
+          <aside className="login-art-pane" aria-hidden="true">
+            <svg className="login-art-wave" viewBox="0 0 140 720" preserveAspectRatio="none">
+              <path d="M140 0 C 78 104 128 208 70 316 C 16 420 96 542 38 720 L 0 720 L 0 0 Z" fill="#ffffff" />
+            </svg>
+            <div className="login-art-copy">
+              <span className="login-art-kicker">KAMOG · CHURCH MANAGEMENT</span>
+              <h2>Every region, one secure home.</h2>
+              <p>Members, attendance, finance and visitor follow-up in a workspace built for your team.</p>
+              <div className="login-art-chips">
+                {["Greater Accra", "Ashanti", "Central", "Volta"].map((region) => (
+                  <span key={region}>{region}</span>
+                ))}
+                <span>+{GHANA_REGIONS.length - 4} more</span>
+              </div>
+            </div>
+            <div className="login-art-feature">
+              <span className="login-art-feature-icon"><ShieldCheck size={16} /></span>
+              <div>
+                <strong>Private by design</strong>
+                <small>Each region workspace is isolated and role-protected.</small>
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <aside className="login-preview" aria-hidden="true">
+          <div className="login-preview-card">
+            <div className="login-preview-head">
+              <img src="/Logo.png" alt="" />
+              <div><strong>Ashanti Region</strong><span>Workspace overview</span></div>
+              <span className="login-preview-live"><i /> Live</span>
+            </div>
+            <div className="login-preview-stats">
+              <div><span>Members</span><strong>248</strong><small>+12 this month</small></div>
+              <div><span>Attendance</span><strong>87%</strong><small>Last service</small></div>
+            </div>
+            <div className="login-preview-chart">
+              {[42, 62, 54, 76, 68, 92].map((height, index) => (
+                <span key={index} style={{ height: `${height}%` }} />
+              ))}
+            </div>
+            <div className="login-preview-list">
+              <div><i className="login-preview-dot" /> Sunday service recorded</div>
+              <div><i className="login-preview-dot login-preview-dot-amber" /> Welfare report ready</div>
+            </div>
           </div>
-          <input
-            id="login-password"
-            autoComplete="current-password"
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            placeholder="Enter your password"
-            required
-          />
-          {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="button button-primary login-submit" disabled={busy}>
-            {busy ? "Signing in…" : "Sign in"}
-          </button>
-        </form>
-        <div className="login-footnote">
-          <ShieldCheck size={16} />
-          <span>Your members’ information is protected.</span>
-        </div>
-      </section>
-      <p className="login-caption">A little support can change a whole future.</p>
+          <div className="login-preview-note">
+            <ShieldCheck size={14} />
+            <span>Private regional workspaces</span>
+          </div>
+        </aside>
+      </div>
     </main>
   );
 }
@@ -725,12 +1085,21 @@ function FinancialOverviewChart({ data, canView, loading }) {
     1,
     ...data.flatMap((month) => [month.income, month.expenses]),
   );
+  const totalIncome = data.reduce((sum, month) => sum + month.income, 0);
+  const totalExpenses = data.reduce((sum, month) => sum + month.expenses, 0);
+  const netBalance = totalIncome - totalExpenses;
 
   return (
-    <article className="panel dashboard-chart-panel">
-      <div className="panel-heading">
-        <div><h2>Financial overview</h2><p>Monthly income and expenses · last 6 months</p></div>
-        <CircleDollarSign size={17} className="chart-heading-icon" />
+    <article className="panel dashboard-chart-panel chart-panel-modern">
+      <div className="panel-heading chart-panel-heading">
+        <div className="chart-heading-copy">
+          <span className="chart-heading-badge chart-heading-green"><CircleDollarSign size={18} /></span>
+          <div><h2>Financial overview</h2><p>Monthly income and expenses · last 6 months</p></div>
+        </div>
+        <div className="chart-legend">
+          <span><i className="legend-income" /> Income</span>
+          <span><i className="legend-expenses" /> Expenses</span>
+        </div>
       </div>
       {!canView ? (
         <div className="chart-empty">Financial details are restricted to church administrators.</div>
@@ -738,9 +1107,19 @@ function FinancialOverviewChart({ data, canView, loading }) {
         <div className="chart-empty">Loading financial activity…</div>
       ) : (
         <>
-          <div className="chart-legend">
-            <span><i className="legend-income" /> Income</span>
-            <span><i className="legend-expenses" /> Expenses</span>
+          <div className="chart-summary-row">
+            <div className="chart-summary-chip chart-summary-green">
+              <span>Total income</span>
+              <strong>{formatGhs(totalIncome)}</strong>
+            </div>
+            <div className="chart-summary-chip chart-summary-amber">
+              <span>Total expenses</span>
+              <strong>{formatGhs(totalExpenses)}</strong>
+            </div>
+            <div className={`chart-summary-chip ${netBalance >= 0 ? "chart-summary-blue" : "chart-summary-red"}`}>
+              <span>Net balance</span>
+              <strong>{formatGhs(netBalance)}</strong>
+            </div>
           </div>
           <div className="bar-chart" role="img" aria-label="Monthly income and expenses for the last six months">
             {data.map((month) => (
@@ -772,11 +1151,18 @@ function FinancialOverviewChart({ data, canView, loading }) {
 
 function AttendanceTrendChart({ data, loading }) {
   const hasAttendance = data.some((month) => month.marked > 0);
+  const recordedMonths = data.filter((month) => month.marked > 0);
+  const averageRate = recordedMonths.length
+    ? Math.round(recordedMonths.reduce((sum, month) => sum + month.percentage, 0) / recordedMonths.length)
+    : 0;
   return (
-    <article className="panel dashboard-chart-panel">
-      <div className="panel-heading">
-        <div><h2>Member attendance trends</h2><p>Present marks as a share of recorded attendance · last 6 months</p></div>
-        <TrendingUp size={17} className="chart-heading-icon" />
+    <article className="panel dashboard-chart-panel chart-panel-modern">
+      <div className="panel-heading chart-panel-heading">
+        <div className="chart-heading-copy">
+          <span className="chart-heading-badge chart-heading-blue"><TrendingUp size={18} /></span>
+          <div><h2>Member attendance trends</h2><p>Present marks as a share of recorded attendance · last 6 months</p></div>
+        </div>
+        <span className="chart-rate-pill">{hasAttendance ? `${averageRate}% average` : "No data yet"}</span>
       </div>
       {loading ? (
         <div className="chart-empty">Loading attendance…</div>
@@ -787,7 +1173,7 @@ function AttendanceTrendChart({ data, loading }) {
               <div className="attendance-chart-column" key={month.key}>
                 <span className="attendance-value">{month.marked ? `${month.percentage}%` : "—"}</span>
                 <div className="attendance-bar-track">
-                  <span style={{ height: `${month.marked ? month.percentage : 0}%` }} />
+                  <span style={{ height: `${month.marked ? Math.max(4, month.percentage) : 0}%` }} />
                 </div>
                 <span className="bar-chart-label">{month.label}</span>
               </div>
@@ -1910,7 +2296,7 @@ function MemberProfileDialog({
         {error && <div className="notice-error" role="alert">{error}</div>}
         {notice && <div className="team-success" role="status">{notice}</div>}
         <article className="member-id-card" aria-label={`ID card preview for ${memberName(member)}`}>
-          <div className="member-id-card-brand"><strong>BRANCHPASTOR</strong><span>CHURCH MEMBER</span></div>
+          <div className="member-id-card-brand"><strong>KAMOG</strong><span>CHURCH MEMBER</span></div>
           <div className="member-id-card-person">
             <div className="member-id-card-avatar">{initials(member) || "?"}</div>
             <div><strong>{memberName(member) || "Church member"}</strong><span>{getMemberGroup(member) || "Group not assigned"}</span></div>
@@ -2551,6 +2937,8 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [members, setMembers] = useState([]);
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersReady, setMembersReady] = useState(false);
@@ -2593,9 +2981,11 @@ export default function App() {
   useEffect(() => onAuthStateChanged(auth, (nextUser) => {
     setUser(nextUser);
     setProfile(null);
+    setProfileLoaded(false);
     setSelectedMemberId("");
     setAuthLoading(false);
     setAuthError("");
+    setAuthNotice("");
   }), []);
 
   useEffect(() => {
@@ -2638,12 +3028,14 @@ export default function App() {
       doc(db, "users", user.uid),
       (ownProfile) => {
         if (!active) return;
+        setProfileLoaded(true);
         setProfile(ownProfile.exists()
           ? { id: ownProfile.id, ...ownProfile.data() }
           : null);
       },
       (error) => {
         if (active) {
+          setProfileLoaded(true);
           setDataError(`Could not load your account permissions: ${error.message}`);
         }
       },
@@ -2651,20 +3043,20 @@ export default function App() {
   }, [user, db]);
 
   useEffect(() => {
-    if (!user || !db) {
+    if (!user || !db || !profile) {
       setChurchSettings(DEFAULT_CHURCH_SETTINGS);
       setSettingsError("");
       return undefined;
     }
     return onSnapshot(
-      doc(db, "church_settings", "main"),
+      doc(db, "church_settings", workspaceSettingsId(profile.workspaceId)),
       (snapshot) => {
         setChurchSettings(normalizeChurchSettings(snapshot.exists() ? snapshot.data() : null));
         setSettingsError("");
       },
       (error) => setSettingsError(`Could not load church settings: ${error.message}`),
     );
-  }, [user, db]);
+  }, [user, db, profile]);
 
   useEffect(() => {
     if (!user || !profile || !db) {
@@ -2675,7 +3067,7 @@ export default function App() {
     setMembersReady(false);
     setDataError("");
     return onSnapshot(
-      collection(db, "members"),
+      workspaceCollection(db, "members", profile.workspaceId || ""),
       (snapshot) => {
         setMembers(snapshot.docs.map((document) => ({
           id: document.id,
@@ -2709,7 +3101,7 @@ export default function App() {
     const subscribe = (collectionName, update, label, setLoading, readyKey) => {
       setLoading(true);
       unsubscribers.push(onSnapshot(
-        collection(db, collectionName),
+        workspaceCollection(db, collectionName, profile.workspaceId || ""),
         (snapshot) => {
           update(snapshot.docs.map((document) => ({
             id: document.id,
@@ -2741,7 +3133,9 @@ export default function App() {
       setFinancialLoading(false);
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [user, profile?.role, db]);
+  }, [user, profile, db]);
+
+  const workspaceId = profile?.workspaceId || "";
 
   useEffect(() => {
     if (!user || profile?.role !== "super_admin" || !db || activePage !== "Manage users") {
@@ -2751,7 +3145,7 @@ export default function App() {
     setTeamLoading(true);
     setTeamError("");
     return onSnapshot(
-      collection(db, "users"),
+      workspaceCollection(db, "users", profile.workspaceId || ""),
       (snapshot) => {
         setTeamMembers(snapshot.docs.map((document) => ({
           id: document.id,
@@ -2764,7 +3158,7 @@ export default function App() {
         setTeamLoading(false);
       },
     );
-  }, [user, profile?.role, db, activePage]);
+  }, [user, profile, db, activePage]);
 
   const canEdit = WRITABLE_ROLES.has(profile?.role);
   const canDeleteMembers = profile?.role === "super_admin";
@@ -3052,12 +3446,117 @@ export default function App() {
   async function handleLogin(email, password) {
     setAuthBusy(true);
     setAuthError("");
+    setAuthNotice("");
     try {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (error) {
-      setAuthError(error.code === "auth/invalid-credential"
+      const message = error.code === "auth/invalid-credential"
         ? "That email and password combination was not recognised."
-        : error.message);
+        : error.code === "auth/too-many-requests"
+          ? "Too many attempts. Wait a moment and try again."
+          : error.message;
+      setAuthError(message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleResetPassword(email) {
+    const target = (email || "").trim().toLowerCase();
+    if (!target) {
+      setAuthNotice("");
+      setAuthError("Enter your email address above, then request a reset link.");
+      return;
+    }
+    setAuthError("");
+    setAuthNotice("");
+    try {
+      await sendPasswordResetEmail(auth, target);
+      setAuthNotice(`Password reset link sent to ${target}. Check your inbox.`);
+    } catch (error) {
+      const message = error.code === "auth/user-not-found"
+        ? "No account was found for that email address."
+        : error.code === "auth/invalid-email"
+          ? "Enter a valid email address."
+          : error.code === "auth/too-many-requests"
+            ? "Too many attempts. Wait a moment and try again."
+            : error.message || "Could not send the reset link. Please try again.";
+      setAuthError(message);
+    }
+  }
+
+  async function handleSignup({ region, workspaceName, displayName, email, password }) {
+    setAuthBusy(true);
+    setAuthError("");
+    setAuthNotice("");
+    let createdUser = null;
+    try {
+      const normalizedEmail = email.trim().toLowerCase();
+      const credential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
+      createdUser = credential.user;
+      await updateProfile(createdUser, { displayName: displayName.trim() });
+
+      const { db: firestore } = await import("./firestore.js");
+      const uid = createdUser.uid;
+      const now = serverTimestamp();
+      const batch = writeBatch(firestore);
+      batch.set(doc(firestore, "workspaces", uid), {
+        id: uid,
+        name: workspaceName.trim(),
+        region,
+        ownerUid: uid,
+        createdAt: now,
+        updatedAt: now,
+        createdBy: uid,
+      });
+      batch.set(doc(firestore, "users", uid), {
+        uid,
+        displayName: displayName.trim(),
+        email: normalizedEmail,
+        role: "super_admin",
+        workspaceId: uid,
+        workspaceName: workspaceName.trim(),
+        region,
+        status: "ACTIVE",
+        createdAt: now,
+        updatedAt: now,
+        createdBy: uid,
+      });
+      await batch.commit();
+
+      try {
+        await setDoc(doc(firestore, "church_settings", uid), {
+          departments: DEFAULT_CHURCH_SETTINGS.departments,
+          services: DEFAULT_CHURCH_SETTINGS.services,
+          financeCategories: DEFAULT_CHURCH_SETTINGS.financeCategories,
+          duesGroups: DEFAULT_CHURCH_SETTINGS.duesGroups,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+      } catch (settingsError) {
+        console.warn("[signup] Workspace created with built-in default settings.", settingsError);
+      }
+    } catch (error) {
+      if (createdUser) {
+        try {
+          await deleteUser(createdUser);
+        } catch (cleanupError) {
+          console.error("[signup] Could not roll back the Auth account.", cleanupError);
+          try { await signOut(auth); } catch { /* ignore */ }
+        }
+      }
+      const message = error.code === "auth/email-already-in-use"
+        ? "An account already exists with this email address. Sign in instead."
+        : error.code === "auth/invalid-email"
+          ? "Enter a valid email address."
+          : error.code === "auth/weak-password"
+            ? "Choose a password with at least 8 characters."
+            : error.code === "auth/operation-not-allowed"
+              ? "Email sign-up is not enabled for this Firebase project. Enable Email/Password in Firebase Authentication."
+              : error.code === "auth/network-request-failed"
+                ? "Unable to reach Firebase. Check your connection and try again."
+                : error.message || "Could not create your workspace. Please try again.";
+      setAuthError(message);
     } finally {
       setAuthBusy(false);
     }
@@ -3160,7 +3659,7 @@ export default function App() {
         ? doc(db, "members", member.id)
         : doc(collection(db, "members"));
       const memberId = member?.memberId || `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
-      const memberData = {
+      const memberData = withWorkspace(workspaceId, {
         memberId,
         firstName: form.firstName.trim(),
         middleName: form.middleName.trim(),
@@ -3200,7 +3699,7 @@ export default function App() {
         membershipDate: form.membershipDate || null,
         membershipStatus: form.membershipStatus,
         baptismStatus: form.baptismStatus,
-      };
+      });
       const privateContacts = {
         fatherName: form.fatherName.trim(),
         fatherPhone: form.fatherPhone.trim(),
@@ -3242,11 +3741,11 @@ export default function App() {
         field === "children" ? value.length > 0 : Boolean(value),
       );
       if (member || hasPrivateContacts) {
-        batch.set(doc(db, "member_private_contacts", memberRef.id), {
+        batch.set(doc(db, "member_private_contacts", memberRef.id), withWorkspace(workspaceId, {
           ...privateContacts,
           updatedAt: serverTimestamp(),
           updatedBy: user.uid,
-        });
+        }));
       }
       await batch.commit();
       setShowForm(false);
@@ -3337,7 +3836,7 @@ export default function App() {
     setMemberNotice("");
     setDataError("");
     try {
-      await setDoc(doc(db, "member_private_contacts", memberId), {
+      await setDoc(doc(db, "member_private_contacts", memberId), withWorkspace(workspaceId, {
         ...contacts,
         fatherLiving: contacts.fatherLiving || "",
         motherLiving: contacts.motherLiving || "",
@@ -3348,7 +3847,7 @@ export default function App() {
         ),
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
-      }, { merge: true });
+      }), { merge: true });
       setMemberNotice("Family and emergency contacts updated.");
       return true;
     } catch (error) {
@@ -3368,12 +3867,12 @@ export default function App() {
     setDataError("");
     setMemberNotice("");
     try {
-      await setDoc(doc(db, "member_financial_targets", selectedMemberId), {
+      await setDoc(doc(db, "member_financial_targets", selectedMemberId), withWorkspace(workspaceId, {
         memberId: selectedMemberId,
         categoryTargets,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
-      });
+      }));
       setMemberNotice("Monthly financial targets saved.");
       return true;
     } catch (error) {
@@ -3458,25 +3957,36 @@ export default function App() {
       setFinancialRecords([]);
       setAttendanceEvents([]);
       setActivePage("Dashboard");
+      setAuthNotice("");
     } catch (error) {
       setAuthError(`Could not sign out: ${error.message}`);
     }
   }
 
   if (authLoading) {
-    return <main className="loading-screen"><div className="loading-mark"><BookOpen size={22} /></div><span>Preparing your workspace…</span></main>;
+    return <main className="loading-screen"><div className="loading-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div><span>Preparing your workspace…</span></main>;
   }
   if (!user) {
-    return <LoginScreen onLogin={handleLogin} error={authError} busy={authBusy} />;
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        onSignup={handleSignup}
+        onResetPassword={handleResetPassword}
+        onClearError={() => { setAuthError(""); setAuthNotice(""); }}
+        error={authError}
+        notice={authNotice}
+        busy={authBusy}
+      />
+    );
   }
-  if (dbLoading) {
-    return <main className="loading-screen"><div className="loading-mark"><BookOpen size={22} /></div><span>Preparing your workspace…</span></main>;
+  if (dbLoading || (authBusy && !profile) || (user && !profile && !profileLoaded)) {
+    return <main className="loading-screen"><div className="loading-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div><span>Preparing your workspace…</span></main>;
   }
   if (!profile) {
     return (
       <main className="access-page">
         <div className="access-card">
-          <div className="brand-mark"><ShieldCheck size={22} /></div>
+          <div className="brand-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div>
           <h1>Account access pending</h1>
           <p>You are signed in, but an administrator has not assigned your system role yet. For the protection of member information, access is limited until your account is approved.</p>
           {dataError && <p className="form-error" role="alert">{dataError}</p>}
@@ -3486,18 +3996,22 @@ export default function App() {
     );
   }
 
+  const workspaceName = profile.workspaceName
+    || (profile.region ? `${profile.region} Region` : "Obuasi Church");
+  const workspaceLabel = profile.region ? `${profile.region} region workspace` : "Church office";
+
   return (
     <div className="app-shell">
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="brand-lockup sidebar-brand">
-          <div className="brand-mark"><BookOpen size={21} /></div>
-          <div><strong>BranchPastor</strong><span>CHURCH MANAGEMENT</span></div>
+          <div className="brand-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div>
+          <div><strong>KAMOG</strong><span>CHURCH MANAGEMENT</span></div>
           <button className="icon-button mobile-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={19} /></button>
         </div>
         <div className="church-switcher">
-          <div className="church-avatar">O</div>
-          <div><strong>Obuasi Church</strong><span>Church office</span></div>
+          <div className="church-avatar">{(workspaceName || "K")[0].toUpperCase()}</div>
+          <div><strong>{workspaceName}</strong><span>{workspaceLabel}</span></div>
           <ChevronDown size={16} />
         </div>
         <span className="nav-heading">MAIN MENU</span>
@@ -3575,6 +4089,7 @@ export default function App() {
               db={db}
               user={user}
               profile={profile}
+              workspaceId={workspaceId}
               members={membersWithActivityStatus}
               settings={churchSettings}
               section={activePage}
@@ -3584,6 +4099,7 @@ export default function App() {
             <ReportsPage
               db={db}
               profile={profile}
+              workspaceId={workspaceId}
               settings={churchSettings}
               members={membersWithActivityStatus}
               attendanceEvents={attendanceEvents}
@@ -3593,9 +4109,9 @@ export default function App() {
               canViewFinance={canManageFinances}
             />
           ) : activePage === "Visitors" ? (
-            <VisitorsPage db={db} user={user} profile={profile} settings={churchSettings} />
+            <VisitorsPage db={db} user={user} profile={profile} workspaceId={workspaceId} settings={churchSettings} />
           ) : activePage === "Settings" ? (
-            <ChurchSettingsPage db={db} user={user} profile={profile} settings={churchSettings} settingsError={settingsError} />
+            <ChurchSettingsPage db={db} user={user} profile={profile} workspaceId={workspaceId} settings={churchSettings} settingsError={settingsError} />
           ) : activePage === "SMS portal" ? (
             <ModuleStatusPage page={activePage} />
           ) : activePage === "Dashboard" ? (
@@ -3758,7 +4274,7 @@ export default function App() {
               </section>
               <section className="panel members-panel">
                 <div className="directory-print-heading">
-                  <strong>BranchPastor · Church member directory</strong>
+                  <strong>KAMOG · Church member directory</strong>
                   <span>Printed {new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "long", year: "numeric" }).format(new Date())}</span>
                 </div>
                 <div className="member-toolbar">
@@ -3872,7 +4388,7 @@ export default function App() {
               </section>
             </>
           )}
-          <footer className="page-footer"><span>Made with care for your church community</span><span>BranchPastor <i>·</i> Church management</span></footer>
+          <footer className="page-footer"><span>Made with care for your church community</span><span>KAMOG <i>·</i> Church management</span></footer>
         </div>
       </main>
       {showForm && (
