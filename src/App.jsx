@@ -6,6 +6,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from "firebase/firestore";
 import {
   onAuthStateChanged,
@@ -202,6 +203,75 @@ function formatServiceDate(dateString) {
   return date
     ? new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "short", year: "numeric" }).format(date)
     : "Never";
+}
+
+function getMemberJoinDate(member) {
+  return parseLocalDate(member.membershipDate);
+}
+
+function getMemberCreatedDate(member) {
+  const createdAt = member.createdAt;
+  const createdDate = typeof createdAt?.toDate === "function"
+    ? createdAt.toDate()
+    : Number.isFinite(createdAt?.seconds)
+      ? new Date(createdAt.seconds * 1000)
+      : null;
+  return createdDate instanceof Date && !Number.isNaN(createdDate.getTime())
+    ? new Date(createdDate.getFullYear(), createdDate.getMonth(), createdDate.getDate())
+    : null;
+}
+
+function getMemberAttendance(memberId, attendanceEvents) {
+  const markedEvents = attendanceEvents.filter((event) =>
+    ["present", "absent", "excused"].includes(event.memberMarks?.[memberId]),
+  );
+  const attendedEvents = markedEvents.filter((event) =>
+    event.memberMarks[memberId] === "present",
+  );
+  const lastAttendedEvent = attendedEvents.reduce((latest, event) =>
+    !latest || event.date > latest.date ? event : latest, null);
+  return {
+    percentage: markedEvents.length
+      ? Math.round((attendedEvents.length / markedEvents.length) * 100)
+      : null,
+    attended: attendedEvents.length,
+    recorded: markedEvents.length,
+    lastAttendedDate: lastAttendedEvent?.date || "",
+  };
+}
+
+function exportMembersCsv(members) {
+  const columns = [
+    ["Member ID", (member) => member.memberId],
+    ["Name", memberName],
+    ["Gender", (member) => member.gender],
+    ["Date of birth", (member) => member.dateOfBirth],
+    ["Age", (member) => getAge(member.dateOfBirth) ?? ""],
+    ["Phone", (member) => member.phone],
+    ["Email", (member) => member.email],
+    ["Church group", getMemberGroup],
+    ["Sabbath school class", getMemberSabbathClass],
+    ["Membership status", (member) => member.membershipStatus || "Not recorded"],
+    ["Baptism status", (member) => member.baptismStatus || "Not recorded"],
+    ["Branch", (member) => member.branch],
+    ["Department", (member) => member.department],
+    ["Community", (member) => member.community],
+  ];
+  const rows = [
+    columns.map(([heading]) => heading),
+    ...members.map((member) => columns.map(([, value]) => value(member) ?? "")),
+  ];
+  const csv = rows.map((row) => row.map((value) =>
+    `"${String(value).replace(/"/g, '""')}"`,
+  ).join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `branchpastor-members-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function memberName(member) {
@@ -601,6 +671,17 @@ function MemberForm({ onClose, onSave, saving, error }) {
     occupation: "",
     churchStatus: "",
     membershipDate: "",
+    membershipStatus: "Active",
+    baptismStatus: "",
+    fatherName: "",
+    fatherPhone: "",
+    motherName: "",
+    motherPhone: "",
+    nextOfKinName: "",
+    nextOfKinRelationship: "",
+    nextOfKinPhone: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
   });
   const age = getAge(form.dateOfBirth);
   const automaticGroup = getAgeGroup(age);
@@ -709,8 +790,51 @@ function MemberForm({ onClose, onSave, saving, error }) {
             <Field label="Membership date">
               <input type="date" value={form.membershipDate} onChange={(e) => update("membershipDate", e.target.value)} />
             </Field>
+            <Field label="Membership status" required>
+              <select value={form.membershipStatus} onChange={(e) => update("membershipStatus", e.target.value)} required>
+                {["Active", "Inactive", "Left"].map((status) => <option key={status}>{status}</option>)}
+              </select>
+            </Field>
+            <Field label="Baptism status">
+              <select value={form.baptismStatus} onChange={(e) => update("baptismStatus", e.target.value)}>
+                <option value="">Not recorded</option>
+                <option>Baptized</option>
+                <option>Not baptized</option>
+              </select>
+            </Field>
           </div>
-          <div className="form-section-title"><span>03</span> Additional information</div>
+          <div className="form-section-title"><span>03</span> Family and emergency contacts</div>
+          <p className="form-hint">These details are stored separately and are limited to authorized membership officers.</p>
+          <div className="form-grid two">
+            <Field label="Father’s name">
+              <input value={form.fatherName} maxLength={120} onChange={(e) => update("fatherName", e.target.value)} />
+            </Field>
+            <Field label="Father’s phone">
+              <input type="tel" value={form.fatherPhone} maxLength={30} onChange={(e) => update("fatherPhone", e.target.value)} />
+            </Field>
+            <Field label="Mother’s name">
+              <input value={form.motherName} maxLength={120} onChange={(e) => update("motherName", e.target.value)} />
+            </Field>
+            <Field label="Mother’s phone">
+              <input type="tel" value={form.motherPhone} maxLength={30} onChange={(e) => update("motherPhone", e.target.value)} />
+            </Field>
+            <Field label="Next of kin">
+              <input value={form.nextOfKinName} maxLength={120} onChange={(e) => update("nextOfKinName", e.target.value)} />
+            </Field>
+            <Field label="Relationship">
+              <input value={form.nextOfKinRelationship} maxLength={80} onChange={(e) => update("nextOfKinRelationship", e.target.value)} />
+            </Field>
+            <Field label="Next of kin phone">
+              <input type="tel" value={form.nextOfKinPhone} maxLength={30} onChange={(e) => update("nextOfKinPhone", e.target.value)} />
+            </Field>
+            <Field label="Emergency contact name">
+              <input value={form.emergencyContactName} maxLength={120} onChange={(e) => update("emergencyContactName", e.target.value)} />
+            </Field>
+            <Field label="Emergency contact phone">
+              <input type="tel" value={form.emergencyContactPhone} maxLength={30} onChange={(e) => update("emergencyContactPhone", e.target.value)} />
+            </Field>
+          </div>
+          <div className="form-section-title"><span>04</span> Additional information</div>
           <div className="form-grid two">
             <Field label="Position">
               <select value={form.position} onChange={(e) => update("position", e.target.value)}>
@@ -773,7 +897,7 @@ function MemberForm({ onClose, onSave, saving, error }) {
               </select>
             </Field>
           </div>
-          <div className="form-section-title"><span>04</span> Member status</div>
+          <div className="form-section-title"><span>05</span> Member tags</div>
           <fieldset className="member-status-fieldset">
             <legend>Select all that apply</legend>
             <div className="member-status-options">
@@ -797,6 +921,293 @@ function MemberForm({ onClose, onSave, saving, error }) {
             </button>
           </footer>
         </form>
+      </section>
+    </div>
+  );
+}
+
+function MemberBreakdownPanel({ title, description, items, total }) {
+  const maxValue = Math.max(1, ...items.map((item) => item.value));
+  return (
+    <article className="panel member-breakdown-panel">
+      <div className="panel-heading">
+        <div><h2>{title}</h2><p>{description}</p></div>
+      </div>
+      {items.length ? (
+        <div className="member-breakdown-list">
+          {items.map((item) => (
+            <div className="member-breakdown-item" key={item.label}>
+              <div className="member-breakdown-label"><span>{item.label}</span><strong>{item.value}</strong></div>
+              <div className="member-breakdown-track">
+                <span style={{ width: `${Math.max(3, (item.value / maxValue) * 100)}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : <div className="member-breakdown-empty">No records yet.</div>}
+      <div className="member-breakdown-footer">{total} {total === 1 ? "member" : "members"} in register</div>
+    </article>
+  );
+}
+
+function MemberHighlightsPanel({ title, description, members, dateLabel, attendanceEvents, onOpenProfile }) {
+  return (
+    <article className="panel member-highlights-panel">
+      <div className="panel-heading">
+        <div><h2>{title}</h2><p>{description}</p></div>
+      </div>
+      {members.length ? (
+        <div className="member-highlights-list">
+          {members.map(({ member, date }) => {
+            const attendance = getMemberAttendance(member.id, attendanceEvents);
+            return (
+              <button className="member-highlight-row" key={member.id} onClick={() => onOpenProfile(member)}>
+                <span className={`member-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</span>
+                <span className="member-highlight-info">
+                  <strong>{memberName(member) || "Unnamed member"}</strong>
+                  <small>{dateLabel} {new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "short", year: "numeric" }).format(date)}</small>
+                </span>
+                <span className="member-highlight-attendance">
+                  <strong>{attendance.percentage === null ? "—" : `${attendance.percentage}%`}</strong>
+                  <small>{attendance.recorded ? `${attendance.attended}/${attendance.recorded} services` : "No attendance yet"}</small>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : <div className="member-breakdown-empty">Membership dates are not recorded yet.</div>}
+    </article>
+  );
+}
+
+function MembershipOverview({ analytics, attendanceEvents, loading, onOpenProfile }) {
+  const statsLoading = loading ? "…" : null;
+  return (
+    <section className="membership-overview" aria-label="Membership overview">
+      <div className="membership-overview-heading">
+        <div><h2>Membership overview</h2><p>Live church membership and participation insights</p></div>
+        <span className="live-tag"><span /> LIVE</span>
+      </div>
+      <div className="membership-stat-grid membership-overview-stats">
+        <StatCard label="Total members" value={statsLoading || analytics.total} note="Registered in your church" icon={Users} tone="blue" />
+        <StatCard label="Active members" value={statsLoading || analytics.active} note={`${analytics.membershipNotRecorded} status not recorded`} icon={Activity} tone="green" />
+        <StatCard label="Inactive / left" value={statsLoading || analytics.inactiveOrLeft} note="Recorded inactive or left" icon={Users} tone="amber" />
+        <StatCard label="Baptized" value={statsLoading || analytics.baptized} note={`${analytics.notBaptized} not baptized · ${analytics.baptismNotRecorded} not recorded`} icon={ShieldCheck} tone="purple" />
+      </div>
+      <div className="membership-insights-grid">
+        <MemberBreakdownPanel title="Church groups" description="Members by church group" items={analytics.groups} total={analytics.total} />
+        <MemberBreakdownPanel title="Marital status" description="Distribution of recorded statuses" items={analytics.maritalStatus} total={analytics.total} />
+        <MemberBreakdownPanel title="Employment" description="Distribution of recorded statuses" items={analytics.employment} total={analytics.total} />
+        <MemberBreakdownPanel title="Departments" description="Largest departments or fellowships" items={analytics.departments} total={analytics.total} />
+      </div>
+      <div className="member-highlights-grid">
+        <MemberHighlightsPanel
+          title="Longest-serving members"
+          description="Earliest recorded membership dates"
+          members={analytics.longestServing}
+          dateLabel="Member since"
+          attendanceEvents={attendanceEvents}
+          onOpenProfile={onOpenProfile}
+        />
+        <MemberHighlightsPanel
+          title="Recently added members"
+          description="Latest member records"
+          members={analytics.recentlyAdded}
+          dateLabel="Added"
+          attendanceEvents={attendanceEvents}
+          onOpenProfile={onOpenProfile}
+        />
+      </div>
+    </section>
+  );
+}
+
+function ProfileField({ label, value, href }) {
+  return (
+    <div className="profile-detail">
+      <span>{label}</span>
+      <strong>{href && value ? <a href={href}>{value}</a> : value || "Not recorded"}</strong>
+    </div>
+  );
+}
+
+function MemberProfileDialog({
+  member,
+  privateContacts,
+  privateContactsLoading,
+  privateContactsError,
+  attendanceEvents,
+  canEdit,
+  updating,
+  error,
+  notice,
+  savingContacts,
+  onClose,
+  onUpdateMemberStatus,
+  onSavePrivateContacts,
+}) {
+  const age = getAge(member.dateOfBirth);
+  const attendance = getMemberAttendance(member.id, attendanceEvents);
+  const joinedDate = getMemberJoinDate(member);
+  const [editingContacts, setEditingContacts] = useState(false);
+  const [contactsDraft, setContactsDraft] = useState({});
+  useEffect(() => {
+    setContactsDraft({
+      fatherName: privateContacts?.fatherName || "",
+      fatherPhone: privateContacts?.fatherPhone || "",
+      motherName: privateContacts?.motherName || "",
+      motherPhone: privateContacts?.motherPhone || "",
+      nextOfKinName: privateContacts?.nextOfKinName || "",
+      nextOfKinRelationship: privateContacts?.nextOfKinRelationship || "",
+      nextOfKinPhone: privateContacts?.nextOfKinPhone || "",
+      emergencyContactName: privateContacts?.emergencyContactName || "",
+      emergencyContactPhone: privateContacts?.emergencyContactPhone || "",
+    });
+  }, [member.id, privateContacts]);
+  const joinedDateLabel = joinedDate
+    ? new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "short", year: "numeric" }).format(joinedDate)
+    : "";
+  const privateContactFields = [
+    { field: "fatherName", label: "Father’s name" },
+    { field: "fatherPhone", label: "Father’s phone", type: "tel" },
+    { field: "motherName", label: "Mother’s name" },
+    { field: "motherPhone", label: "Mother’s phone", type: "tel" },
+    { field: "nextOfKinName", label: "Next of kin" },
+    { field: "nextOfKinRelationship", label: "Relationship" },
+    { field: "nextOfKinPhone", label: "Next of kin phone", type: "tel" },
+    { field: "emergencyContactName", label: "Emergency contact name" },
+    { field: "emergencyContactPhone", label: "Emergency contact phone", type: "tel" },
+  ];
+
+  async function savePrivateContacts(event) {
+    event.preventDefault();
+    if (await onSavePrivateContacts(member.id, contactsDraft)) setEditingContacts(false);
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section className="member-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="member-profile-title">
+        <header className="modal-header">
+          <div>
+            <span className="eyebrow">MEMBER PROFILE</span>
+            <h2 id="member-profile-title">{memberName(member) || "Church member"}</h2>
+            <p>{member.memberId || "Member ID not recorded"}</p>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="Close member profile"><X size={20} /></button>
+        </header>
+        {error && <div className="notice-error" role="alert">{error}</div>}
+        {notice && <div className="team-success" role="status">{notice}</div>}
+        <div className="member-profile-summary">
+          <div className={`member-profile-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</div>
+          <div><strong>{getMemberGroup(member) || "Group not assigned"}</strong><span>{member.gender || "Gender not recorded"}{age !== null ? ` · ${age} years` : ""}</span></div>
+          <div className="member-profile-actions">
+            {member.phone && <a className="button button-quiet" href={`tel:${member.phone}`}><Phone size={15} /> Call</a>}
+            {member.email && <a className="button button-quiet" href={`mailto:${member.email}`}>Email</a>}
+          </div>
+        </div>
+        <div className="member-profile-content">
+          <section className="member-profile-section">
+            <h3>Personal information</h3>
+            <div className="profile-detail-grid">
+              <ProfileField label="Phone" value={member.phone} href={member.phone ? `tel:${member.phone}` : ""} />
+              <ProfileField label="Email" value={member.email} href={member.email ? `mailto:${member.email}` : ""} />
+              <ProfileField label="Date of birth" value={member.dateOfBirth ? formatServiceDate(member.dateOfBirth) : ""} />
+              <ProfileField label="Community / town" value={member.community} />
+              <ProfileField label="Marital status" value={member.maritalStatus} />
+              <ProfileField label="Occupation" value={member.occupation} />
+            </div>
+          </section>
+          <section className="member-profile-section">
+            <h3>Church information</h3>
+            <div className="profile-detail-grid">
+              <ProfileField label="Church group" value={getMemberGroup(member)} />
+              <ProfileField label="Sabbath school class" value={getMemberSabbathClass(member)} />
+              <ProfileField label="Branch / congregation" value={member.branch} />
+              <ProfileField label="Department / fellowship" value={member.department} />
+              <ProfileField label="Position" value={member.position} />
+              <ProfileField label="Membership date" value={joinedDateLabel} />
+              <ProfileField label="Church status" value={member.churchStatus} />
+              <ProfileField label="Education" value={[member.educationLevel, member.program].filter(Boolean).join(" · ")} />
+            </div>
+          </section>
+          <section className="member-profile-section">
+            <h3>Family and emergency contacts</h3>
+            {!canEdit ? (
+              <p className="profile-private-note">Private contact details are limited to authorized membership officers.</p>
+            ) : privateContactsLoading ? (
+              <div className="table-state">Loading private contact details…</div>
+            ) : editingContacts ? (
+              <form className="private-contact-form" onSubmit={savePrivateContacts}>
+                {privateContactFields.map(({ field, label, type }) => (
+                  <label className="profile-contact-field" key={field}>
+                    <span>{label}</span>
+                    <input
+                      type={type || "text"}
+                      maxLength={type === "tel" ? 30 : field === "nextOfKinRelationship" ? 80 : 120}
+                      value={contactsDraft[field] || ""}
+                      onChange={(event) => setContactsDraft((current) => ({ ...current, [field]: event.target.value }))}
+                    />
+                  </label>
+                ))}
+                <div className="profile-contact-actions">
+                  <button type="button" className="button button-quiet" onClick={() => setEditingContacts(false)}>Cancel</button>
+                  <button className="button button-primary" disabled={savingContacts}>{savingContacts ? "Saving…" : "Save contacts"}</button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="profile-detail-grid">
+                  <ProfileField label="Father" value={privateContacts?.fatherName} />
+                  <ProfileField label="Father’s phone" value={privateContacts?.fatherPhone} href={privateContacts?.fatherPhone ? `tel:${privateContacts.fatherPhone}` : ""} />
+                  <ProfileField label="Mother" value={privateContacts?.motherName} />
+                  <ProfileField label="Mother’s phone" value={privateContacts?.motherPhone} href={privateContacts?.motherPhone ? `tel:${privateContacts.motherPhone}` : ""} />
+                  <ProfileField label="Next of kin" value={privateContacts?.nextOfKinName} />
+                  <ProfileField label="Relationship" value={privateContacts?.nextOfKinRelationship} />
+                  <ProfileField label="Next of kin phone" value={privateContacts?.nextOfKinPhone} href={privateContacts?.nextOfKinPhone ? `tel:${privateContacts.nextOfKinPhone}` : ""} />
+                  <ProfileField label="Emergency contact" value={privateContacts?.emergencyContactName} />
+                  <ProfileField label="Emergency phone" value={privateContacts?.emergencyContactPhone} href={privateContacts?.emergencyContactPhone ? `tel:${privateContacts.emergencyContactPhone}` : ""} />
+                </div>
+                <button className="text-button profile-edit-contacts" onClick={() => setEditingContacts(true)}>Edit family contacts</button>
+              </>
+            )}
+            {privateContactsError && <p className="form-error" role="alert">{privateContactsError}</p>}
+          </section>
+          <section className="member-profile-section">
+            <h3>Engagement</h3>
+            <div className="member-engagement-summary">
+              <div><strong>{attendance.percentage === null ? "—" : `${attendance.percentage}%`}</strong><span>Attendance</span></div>
+              <div><strong>{attendance.attended}</strong><span>Services attended</span></div>
+              <div><strong>{formatServiceDate(attendance.lastAttendedDate)}</strong><span>Last attended</span></div>
+            </div>
+            <div className="member-profile-statuses">
+              <label>
+                <span>Membership status</span>
+                <select
+                  value={member.membershipStatus || ""}
+                  disabled={!canEdit || updating}
+                  onChange={(event) => onUpdateMemberStatus(member.id, "membershipStatus", event.target.value)}
+                >
+                  <option value="">Not recorded</option>
+                  {["Active", "Inactive", "Left"].map((status) => <option key={status}>{status}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Baptism status</span>
+                <select
+                  value={member.baptismStatus || ""}
+                  disabled={!canEdit || updating}
+                  onChange={(event) => onUpdateMemberStatus(member.id, "baptismStatus", event.target.value)}
+                >
+                  <option value="">Not recorded</option>
+                  <option>Baptized</option>
+                  <option>Not baptized</option>
+                </select>
+              </label>
+            </div>
+          </section>
+        </div>
       </section>
     </div>
   );
@@ -982,11 +1393,16 @@ export default function App() {
   const [teamNotice, setTeamNotice] = useState("");
   const [updatingMemberId, setUpdatingMemberId] = useState("");
   const [memberNotice, setMemberNotice] = useState("");
+  const [selectedMemberId, setSelectedMemberId] = useState("");
+  const [privateMemberContacts, setPrivateMemberContacts] = useState(null);
+  const [privateContactsLoading, setPrivateContactsLoading] = useState(false);
+  const [privateContactsError, setPrivateContactsError] = useState("");
   const [focusService, setFocusService] = useState(0);
 
   useEffect(() => onAuthStateChanged(auth, (nextUser) => {
     setUser(nextUser);
     setProfile(null);
+    setSelectedMemberId("");
     setAuthLoading(false);
     setAuthError("");
   }), []);
@@ -1110,6 +1526,27 @@ export default function App() {
   }, [user, profile?.role, db, activePage]);
 
   const canEdit = WRITABLE_ROLES.has(profile?.role);
+  useEffect(() => {
+    if (!db || !selectedMemberId || !canEdit) {
+      setPrivateMemberContacts(null);
+      setPrivateContactsLoading(false);
+      setPrivateContactsError("");
+      return undefined;
+    }
+    setPrivateContactsLoading(true);
+    setPrivateContactsError("");
+    return onSnapshot(
+      doc(db, "member_private_contacts", selectedMemberId),
+      (snapshot) => {
+        setPrivateMemberContacts(snapshot.exists() ? snapshot.data() : null);
+        setPrivateContactsLoading(false);
+      },
+      (error) => {
+        setPrivateContactsError(`Could not load private contact details: ${error.message}`);
+        setPrivateContactsLoading(false);
+      },
+    );
+  }, [db, selectedMemberId, canEdit]);
   const canManageChurchRecords = [
     "super_admin",
     "church_admin",
@@ -1142,6 +1579,10 @@ export default function App() {
         member.branch,
         member.department,
         member.gender,
+        member.phone,
+        member.email,
+        member.membershipStatus,
+        member.baptismStatus,
       ];
       return matchesCategory && matchesAge && matchesGender &&
         (!query || searchValues.some((value) =>
@@ -1154,6 +1595,58 @@ export default function App() {
     workers: members.filter((member) => member.isWorker === true).length,
     apprentices: members.filter((member) => member.isApprentice === true).length,
   }), [members]);
+  const membershipAnalytics = useMemo(() => {
+    const groupItems = CATEGORIES.map((category) => ({
+      label: category,
+      value: members.filter((member) => getMemberGroup(member) === category).length,
+    }));
+    const unassigned = members.filter((member) => !getMemberGroup(member)).length;
+    if (unassigned) groupItems.push({ label: "Unassigned", value: unassigned });
+    const distributions = (field, values) => values.map((value) => ({
+      label: value,
+      value: members.filter((member) => member[field] === value).length,
+    })).filter((item) => item.value);
+    const departments = new Map();
+    for (const member of members) {
+      const department = member.department?.trim();
+      if (department) departments.set(department, (departments.get(department) || 0) + 1);
+    }
+    const joinedMembers = members
+      .map((member) => ({ member, date: getMemberJoinDate(member) }))
+      .filter(({ date }) => date);
+    const recentlyAdded = members
+      .map((member) => ({ member, date: getMemberCreatedDate(member) }))
+      .filter(({ date }) => date);
+    return {
+      total: members.length,
+      active: members.filter((member) => member.membershipStatus === "Active").length,
+      inactiveOrLeft: members.filter((member) =>
+        ["Inactive", "Left"].includes(member.membershipStatus),
+      ).length,
+      membershipNotRecorded: members.filter((member) =>
+        !["Active", "Inactive", "Left"].includes(member.membershipStatus),
+      ).length,
+      baptized: members.filter((member) => member.baptismStatus === "Baptized").length,
+      notBaptized: members.filter((member) => member.baptismStatus === "Not baptized").length,
+      baptismNotRecorded: members.filter((member) =>
+        !["Baptized", "Not baptized"].includes(member.baptismStatus),
+      ).length,
+      groups: groupItems,
+      maritalStatus: distributions("maritalStatus", ["Single", "Married", "Divorced"]),
+      employment: distributions("employmentStatus", ["Employed", "Self Employed", "Unemployed"]),
+      departments: [...departments]
+        .map(([label, value]) => ({ label, value }))
+        .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
+        .slice(0, 6),
+      longestServing: [...joinedMembers]
+        .sort((left, right) => left.date - right.date)
+        .slice(0, 5),
+      recentlyAdded: [...recentlyAdded]
+        .sort((left, right) => right.date - left.date)
+        .slice(0, 5),
+    };
+  }, [members]);
+  const selectedMember = members.find((member) => member.id === selectedMemberId) || null;
   const legacyCategories = useMemo(
     () => [...new Set(members
       .filter((member) => member.category && !getMemberGroup(member))
@@ -1176,7 +1669,7 @@ export default function App() {
     for (const record of financialRecords) {
       const month = financeByMonth.get(record.date?.slice(0, 7));
       const amount = Number.isFinite(record.amountPesewas) ? record.amountPesewas : 0;
-      const incoming = ["welfare_contribution", "dues_payment", "other_income"].includes(record.type);
+      const incoming = ["welfare_contribution", "membership_dues", "dues_payment", "other_income"].includes(record.type);
       if (incoming) totalIncome += amount;
       else totalExpenses += amount;
       if (month) month[incoming ? "income" : "expenses"] += amount;
@@ -1251,7 +1744,7 @@ export default function App() {
     try {
       const memberRef = doc(collection(db, "members"));
       const memberId = `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
-      await setDoc(memberRef, {
+      const memberData = {
         memberId,
         firstName: form.firstName.trim(),
         middleName: form.middleName.trim(),
@@ -1276,9 +1769,32 @@ export default function App() {
         occupation: form.occupation.trim(),
         churchStatus: form.churchStatus,
         membershipDate: form.membershipDate || null,
+        membershipStatus: form.membershipStatus,
+        baptismStatus: form.baptismStatus,
         createdAt: serverTimestamp(),
         createdBy: user.uid,
-      });
+      };
+      const privateContacts = {
+        fatherName: form.fatherName.trim(),
+        fatherPhone: form.fatherPhone.trim(),
+        motherName: form.motherName.trim(),
+        motherPhone: form.motherPhone.trim(),
+        nextOfKinName: form.nextOfKinName.trim(),
+        nextOfKinRelationship: form.nextOfKinRelationship.trim(),
+        nextOfKinPhone: form.nextOfKinPhone.trim(),
+        emergencyContactName: form.emergencyContactName.trim(),
+        emergencyContactPhone: form.emergencyContactPhone.trim(),
+      };
+      const batch = writeBatch(db);
+      batch.set(memberRef, memberData);
+      if (Object.values(privateContacts).some(Boolean)) {
+        batch.set(doc(db, "member_private_contacts", memberRef.id), {
+          ...privateContacts,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid,
+        });
+      }
+      await batch.commit();
       setShowForm(false);
     } catch (error) {
       const message = error.code === "permission-denied"
@@ -1328,9 +1844,33 @@ export default function App() {
     setDataError("");
     try {
       await updateDoc(doc(db, "members", memberId), { [field]: value });
-      setMemberNotice("Member status updated.");
+      setMemberNotice(field === "membershipStatus"
+        ? "Membership status updated."
+        : field === "baptismStatus"
+          ? "Baptism status updated."
+          : "Member status updated.");
     } catch (error) {
       setDataError(`Could not update member status: ${error.message}`);
+    } finally {
+      setUpdatingMemberId("");
+    }
+  }
+
+  async function handleSavePrivateContacts(memberId, contacts) {
+    setUpdatingMemberId(memberId);
+    setMemberNotice("");
+    setDataError("");
+    try {
+      await setDoc(doc(db, "member_private_contacts", memberId), {
+        ...contacts,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      }, { merge: true });
+      setMemberNotice("Family and emergency contacts updated.");
+      return true;
+    } catch (error) {
+      setDataError(`Could not save private contact details: ${error.message}`);
+      return false;
     } finally {
       setUpdatingMemberId("");
     }
@@ -1342,6 +1882,12 @@ export default function App() {
     setAgeFilter("all");
     setGenderFilter("all");
     setActivePage("Membership");
+  }
+
+  function handleOpenMemberProfile(member) {
+    setMemberNotice("");
+    setDataError("");
+    setSelectedMemberId(member.id);
   }
 
   async function handleCreateTeamMember(account) {
@@ -1646,6 +2192,7 @@ export default function App() {
                   loading={membersLoading}
                   compact
                   canEdit={canEdit}
+                  onOpenProfile={handleOpenMemberProfile}
                   onAssignGroup={handleAssignGroup}
                   onAssignSabbathClass={handleAssignSabbathClass}
                   onUpdateMemberStatus={handleUpdateMemberStatus}
@@ -1668,23 +2215,40 @@ export default function App() {
                 </div>
               )}
               {memberNotice && <div className="team-success member-notice" role="status">{memberNotice}</div>}
+              <MembershipOverview
+                analytics={membershipAnalytics}
+                attendanceEvents={attendanceEvents}
+                loading={membersLoading}
+                onOpenProfile={handleOpenMemberProfile}
+              />
               <section className="membership-stat-grid" aria-label="Member status totals">
                 <StatCard label="Total students" value={membersLoading ? "…" : memberStatusTotals.students} note="Members marked as students" icon={BookOpen} tone="blue" />
                 <StatCard label="Total workers" value={membersLoading ? "…" : memberStatusTotals.workers} note="Members marked as workers" icon={Briefcase} tone="green" />
                 <StatCard label="Total apprentices" value={membersLoading ? "…" : memberStatusTotals.apprentices} note="Members marked as apprentices" icon={Wrench} tone="amber" />
               </section>
               <section className="panel members-panel">
+                <div className="directory-print-heading">
+                  <strong>BranchPastor · Church member directory</strong>
+                  <span>Printed {new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "long", year: "numeric" }).format(new Date())}</span>
+                </div>
                 <div className="member-toolbar">
                   <div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, branch, community…" aria-label="Search members" /></div>
                   <label className="filter-select"><span className="sr-only">Filter by church group</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option>All categories</option>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}{legacyCategories.map((category) => <option key={category} value={category}>Needs group: {category}</option>)}</select><ChevronDown size={15} /></label>
                   <label className="filter-select"><span className="sr-only">Filter by age group</span><select value={ageFilter} onChange={(event) => setAgeFilter(event.target.value)}><option value="all">All age groups</option><option value="children">Children (1–17)</option><option value="youth">Youth (18–30)</option></select><ChevronDown size={15} /></label>
                   <label className="filter-select"><span className="sr-only">Filter by gender</span><select value={genderFilter} onChange={(event) => setGenderFilter(event.target.value)}><option value="all">All genders</option><option value="men">Men</option><option value="women">Women</option></select><ChevronDown size={15} /></label>
                   <span className="result-count">{filteredMembers.length} {filteredMembers.length === 1 ? "member" : "members"}</span>
+                  {canEdit && (
+                    <div className="directory-actions">
+                      <button className="button button-quiet directory-action" onClick={() => exportMembersCsv(filteredMembers)} disabled={membersLoading || !filteredMembers.length}><Download size={14} /> Export CSV</button>
+                      <button className="button button-quiet directory-action" onClick={() => window.print()} disabled={membersLoading || !filteredMembers.length}><Printer size={14} /> Print / PDF</button>
+                    </div>
+                  )}
                 </div>
                 <MemberTable
                   members={filteredMembers}
                   loading={membersLoading}
                   canEdit={canEdit}
+                  onOpenProfile={handleOpenMemberProfile}
                   onAssignGroup={handleAssignGroup}
                   onAssignSabbathClass={handleAssignSabbathClass}
                   onUpdateMemberStatus={handleUpdateMemberStatus}
@@ -1697,6 +2261,23 @@ export default function App() {
         </div>
       </main>
       {showForm && <MemberForm onClose={() => setShowForm(false)} onSave={handleSaveMember} saving={saving} error={formError} />}
+      {selectedMember && ["Dashboard", "Membership"].includes(activePage) && (
+        <MemberProfileDialog
+          member={selectedMember}
+          privateContacts={privateMemberContacts}
+          privateContactsLoading={privateContactsLoading}
+          privateContactsError={privateContactsError}
+          attendanceEvents={attendanceEvents}
+          canEdit={canEdit}
+          updating={updatingMemberId === selectedMember.id}
+          error={dataError}
+          notice={memberNotice}
+          savingContacts={updatingMemberId === selectedMember.id}
+          onClose={() => setSelectedMemberId("")}
+          onUpdateMemberStatus={handleUpdateMemberStatus}
+          onSavePrivateContacts={handleSavePrivateContacts}
+        />
+      )}
     </div>
   );
 }
@@ -1749,6 +2330,7 @@ function MemberTable({
   onAssignGroup,
   onAssignSabbathClass,
   onUpdateMemberStatus,
+  onOpenProfile,
   updatingMemberId = "",
 }) {
   if (loading) return <div className="table-state">Loading member records…</div>;
@@ -1758,11 +2340,11 @@ function MemberTable({
   return (
     <div className="table-scroll">
       <table className={compact ? "member-table compact-table" : "member-table"}>
-        <thead><tr><th>MEMBER</th><th>STATUS</th><th>CHURCH GROUP</th><th>SABBATH CLASS</th><th className="member-extra-column">POSITION</th><th className="member-extra-column">PROGRAM</th><th className="member-extra-column">EDUCATION LEVEL</th><th className="member-extra-column">MARITAL STATUS</th><th className="member-extra-column">EMPLOYMENT</th><th className="member-extra-column">OCCUPATION</th><th className="member-extra-column">CHURCH STATUS</th><th>BRANCH / DEPARTMENT</th><th>COMMUNITY</th><th>AGE</th></tr></thead>
+        <thead><tr><th>MEMBER</th><th>MEMBER TAGS</th><th>MEMBERSHIP</th><th>CHURCH GROUP</th><th>SABBATH CLASS</th><th className="member-extra-column">POSITION</th><th className="member-extra-column">PROGRAM</th><th className="member-extra-column">EDUCATION LEVEL</th><th className="member-extra-column">MARITAL STATUS</th><th className="member-extra-column">EMPLOYMENT</th><th className="member-extra-column">OCCUPATION</th><th className="member-extra-column">CHURCH STATUS</th><th>BRANCH / DEPARTMENT</th><th>COMMUNITY</th><th>AGE</th></tr></thead>
         <tbody>
           {members.map((member) => (
             <tr key={member.id}>
-              <td><div className="member-cell"><div className={`member-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</div><div><strong>{memberName(member) || "Unnamed member"}</strong><span>{member.memberId || "ID pending"}</span></div></div></td>
+              <td><div className="member-cell"><div className={`member-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</div><div><button type="button" className="member-name-button" onClick={() => onOpenProfile(member)}>{memberName(member) || "Unnamed member"}</button><span>{member.memberId || "ID pending"}</span></div></div></td>
               <td>
                 {canEdit && !compact ? (
                   <div className="member-status-inline">
@@ -1788,6 +2370,7 @@ function MemberTable({
                   </div>
                 )}
               </td>
+              <td><span className={`membership-standing ${member.membershipStatus ? `standing-${member.membershipStatus.toLocaleLowerCase()}` : "standing-unknown"}`}>{member.membershipStatus || "Not recorded"}</span></td>
               <td>
                 {canEdit && !compact && !getMemberGroup(member) ? (
                   <select

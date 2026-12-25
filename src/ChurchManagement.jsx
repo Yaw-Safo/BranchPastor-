@@ -26,16 +26,24 @@ const WRITE_ROLES = new Set([
 const EVENT_MARKS = ["present", "absent", "excused"];
 const TRANSACTION_TYPES = [
   { value: "welfare_contribution", label: "Welfare contribution", direction: "income" },
-  { value: "welfare_support", label: "Welfare support paid", direction: "expense" },
+  { value: "membership_dues", label: "Membership dues", direction: "income" },
   { value: "dues_payment", label: "Dues payment", direction: "income" },
   { value: "other_income", label: "Other income", direction: "income" },
   { value: "expense", label: "Other expense", direction: "expense" },
+];
+const LEGACY_TRANSACTION_TYPES = [
+  { value: "welfare_support", label: "Welfare support paid", direction: "expense" },
 ];
 const formatter = new Intl.NumberFormat("en-GH", {
   style: "currency",
   currency: "GHS",
   minimumFractionDigits: 2,
 });
+
+function getTransactionType(type) {
+  return TRANSACTION_TYPES.find((item) => item.value === type) ||
+    LEGACY_TRANSACTION_TYPES.find((item) => item.value === type);
+}
 
 function localDate() {
   const today = new Date();
@@ -154,7 +162,7 @@ export default function ChurchManagement({
   );
 
   const financeTotals = useMemo(() => financialRecords.reduce((totals, record) => {
-    const transactionType = TRANSACTION_TYPES.find((item) => item.value === record.type);
+    const transactionType = getTransactionType(record.type);
     if (transactionType?.direction === "income") totals.income += record.amountPesewas || 0;
     if (transactionType?.direction === "expense") totals.expenses += record.amountPesewas || 0;
     return totals;
@@ -403,7 +411,7 @@ export default function ChurchManagement({
               sortedFinance.length ? (
                 <div className="finance-record-list">
                   {sortedFinance.slice(0, 20).map((record) => {
-                    const type = TRANSACTION_TYPES.find((item) => item.value === record.type);
+                    const type = getTransactionType(record.type);
                     const outgoing = type?.direction === "expense";
                     return (
                       <article className="history-row" key={record.id}>

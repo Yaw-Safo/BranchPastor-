@@ -84,6 +84,8 @@ service cloud.firestore {
           'occupation',
           'churchStatus',
           'membershipDate',
+          'membershipStatus',
+          'baptismStatus',
           'school',
           'classForm',
           'guardians',
@@ -138,6 +140,11 @@ service cloud.firestore {
         && (!data.keys().hasAny(['churchStatus'])
           || (data.churchStatus is string
             && data.churchStatus in ['', 'Member', 'Non-member']))
+        && (!data.keys().hasAny(['membershipStatus'])
+          || data.membershipStatus in ['Active', 'Inactive', 'Left'])
+        && (!data.keys().hasAny(['baptismStatus'])
+          || (data.baptismStatus is string
+            && data.baptismStatus in ['', 'Baptized', 'Not baptized']))
         && data.createdAt is timestamp
         && data.createdBy is string;
     }
@@ -164,7 +171,9 @@ service cloud.firestore {
           'maritalStatus',
           'employmentStatus',
           'occupation',
-          'churchStatus'
+          'churchStatus',
+          'membershipStatus',
+          'baptismStatus'
         ])
         && request.resource.data.category in ['', 'Sabbath school', 'Yoka', 'Main Stream']
         && request.resource.data.dateOfBirth is string
@@ -172,6 +181,7 @@ service cloud.firestore {
         && request.resource.data.isStudent is bool
         && request.resource.data.isWorker is bool
         && request.resource.data.isApprentice is bool
+        && request.resource.data.membershipStatus in ['Active', 'Inactive', 'Left']
         && (request.resource.data.category != 'Sabbath school'
           || request.resource.data.sabbathClass in ['Safo class', 'Rhoda class', 'Samuel class'])
         && request.resource.data.createdBy == request.auth.uid;
@@ -179,6 +189,59 @@ service cloud.firestore {
         && validMember()
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSuperAdmin();
+    }
+
+    match /member_private_contacts/{memberId} {
+      allow read: if canWriteMembers();
+      allow create, update: if canWriteMembers()
+        && existsAfter(/databases/$(database)/documents/members/$(memberId))
+        && request.resource.data.keys().hasAll([
+          'fatherName',
+          'fatherPhone',
+          'motherName',
+          'motherPhone',
+          'nextOfKinName',
+          'nextOfKinRelationship',
+          'nextOfKinPhone',
+          'emergencyContactName',
+          'emergencyContactPhone',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'fatherName',
+          'fatherPhone',
+          'motherName',
+          'motherPhone',
+          'nextOfKinName',
+          'nextOfKinRelationship',
+          'nextOfKinPhone',
+          'emergencyContactName',
+          'emergencyContactPhone',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && request.resource.data.fatherName is string
+        && request.resource.data.fatherName.size() <= 120
+        && request.resource.data.fatherPhone is string
+        && request.resource.data.fatherPhone.size() <= 30
+        && request.resource.data.motherName is string
+        && request.resource.data.motherName.size() <= 120
+        && request.resource.data.motherPhone is string
+        && request.resource.data.motherPhone.size() <= 30
+        && request.resource.data.nextOfKinName is string
+        && request.resource.data.nextOfKinName.size() <= 120
+        && request.resource.data.nextOfKinRelationship is string
+        && request.resource.data.nextOfKinRelationship.size() <= 80
+        && request.resource.data.nextOfKinPhone is string
+        && request.resource.data.nextOfKinPhone.size() <= 30
+        && request.resource.data.emergencyContactName is string
+        && request.resource.data.emergencyContactName.size() <= 120
+        && request.resource.data.emergencyContactPhone is string
+        && request.resource.data.emergencyContactPhone.size() <= 30
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid;
       allow delete: if isSuperAdmin();
     }
 
@@ -288,6 +351,7 @@ service cloud.firestore {
         ])
         && request.resource.data.type in [
           'welfare_contribution',
+          'membership_dues',
           'welfare_support',
           'dues_payment',
           'other_income',
