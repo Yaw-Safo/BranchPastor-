@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, doc, serverTimestamp, setDoc, writeBatch, deleteDoc } from "firebase/firestore";
 import { Building2, CheckCircle2, MapPin, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
+import SelectMenu from "./SelectMenu.jsx";
 import {
   GHANA_REGIONS,
   accessLevelMeta,
@@ -67,13 +68,22 @@ export default function BranchesPage({
 
   const memberCountByBranch = useMemo(() => {
     const counts = new Map();
+    const byName = new Map();
     for (const member of members) {
-      const key = normalizeName(member.branch);
-      if (!key) continue;
-      counts.set(key, (counts.get(key) || 0) + 1);
+      const branchKey = normalizeName(member.branch);
+      if (!branchKey) continue;
+      const workspaceKey = `${member.workspaceId || ""}::${branchKey}`;
+      counts.set(workspaceKey, (counts.get(workspaceKey) || 0) + 1);
+      byName.set(branchKey, (byName.get(branchKey) || 0) + 1);
     }
-    return counts;
+    return { counts, byName };
   }, [members]);
+
+  function branchMemberCount(branch) {
+    return memberCountByBranch.counts.get(`${branch.workspaceId || ""}::${normalizeName(branch.name)}`)
+      ?? memberCountByBranch.byName.get(normalizeName(branch.name))
+      ?? 0;
+  }
 
   const regionSummaries = useMemo(() => GHANA_REGIONS.map((region) => {
     const regionBranches = visibleBranches.filter(
@@ -127,6 +137,7 @@ export default function BranchesPage({
       id: workspaceRef.id,
       name: `${region} Region Workspace`,
       region,
+      accessLevel: "regional",
       ownerUid: user.uid,
       createdBy: user.uid,
       createdAt: serverTimestamp(),
@@ -376,15 +387,21 @@ export default function BranchesPage({
           </p>
         </div>
         {isNational && (
-          <label className="branch-region-select">
+          <div className="branch-region-select">
             <span>Region</span>
-            <select value={selectedRegion} onChange={(event) => {
-              setSelectedRegion(event.target.value);
-              setForm((current) => ({ ...current, region: event.target.value }));
-            }}>
-              {GHANA_REGIONS.map((region) => <option key={region}>{region}</option>)}
-            </select>
-          </label>
+            <SelectMenu
+              value={selectedRegion}
+              onChange={(value) => {
+                setSelectedRegion(value);
+                setForm((current) => ({ ...current, region: value }));
+              }}
+              options={GHANA_REGIONS}
+              ariaLabel="Region"
+              placeholder="Select region"
+              searchable
+              searchPlaceholder="Search regions…"
+            />
+          </div>
         )}
       </div>
 
@@ -403,16 +420,18 @@ export default function BranchesPage({
             {isNational && (
               <label className="field">
                 <span>Region</span>
-                <select
+                <SelectMenu
                   value={form.region}
-                  onChange={(event) => {
-                    setForm((current) => ({ ...current, region: event.target.value }));
-                    setSelectedRegion(event.target.value);
+                  onChange={(value) => {
+                    setForm((current) => ({ ...current, region: value }));
+                    setSelectedRegion(value);
                   }}
-                  required
-                >
-                  {GHANA_REGIONS.map((region) => <option key={region}>{region}</option>)}
-                </select>
+                  options={GHANA_REGIONS}
+                  ariaLabel="Branch region"
+                  placeholder="Select region"
+                  searchable
+                  searchPlaceholder="Search regions…"
+                />
               </label>
             )}
             <div className="form-grid two">
@@ -478,7 +497,7 @@ export default function BranchesPage({
           ) : activeBranches.length ? (
             <div className="branch-list">
               {activeBranches.map((branch) => {
-                const memberCount = memberCountByBranch.get(normalizeName(branch.name)) || 0;
+                const memberCount = branchMemberCount(branch);
                 return (
                   <article className="branch-row" key={branch.id}>
                     <div className="branch-row-icon"><Building2 size={16} /></div>

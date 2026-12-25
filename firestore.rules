@@ -28,21 +28,60 @@ service cloud.firestore {
         && myWorkspaceId().size() > 0;
     }
 
+    function isNationalAccess() {
+      return hasProfile()
+        && (myProfile().get('accessLevel', '') == 'national' || !hasWorkspace());
+    }
+
+    function isBranchAccess() {
+      return hasProfile()
+        && (myProfile().get('accessLevel', '') == 'branch'
+          || (myProfile().get('branch', '') is string
+            && myProfile().get('branch', '').size() > 0));
+    }
+
     function inMyWorkspace() {
-      return !hasWorkspace()
+      return (!hasWorkspace()
+        || isNationalAccess()
         || (resource.data.keys().hasAny(['workspaceId'])
-          && resource.data.workspaceId == myWorkspaceId());
+          && resource.data.workspaceId == myWorkspaceId()))
+        && (!isBranchAccess()
+          || (resource.data.keys().hasAny(['branch'])
+            && resource.data.branch == myProfile().get('branch', '')));
     }
 
     function creatingInMyWorkspace() {
-      return !hasWorkspace()
+      return (!hasWorkspace()
         || (request.resource.data.keys().hasAny(['workspaceId'])
-          && request.resource.data.workspaceId == myWorkspaceId());
+          && request.resource.data.workspaceId == myWorkspaceId()))
+        && (!isBranchAccess()
+          || (request.resource.data.keys().hasAny(['branch'])
+            && request.resource.data.branch == myProfile().get('branch', '')));
     }
 
     function updatingInMyWorkspace() {
       return inMyWorkspace()
-        && (!hasWorkspace() || request.resource.data.workspaceId == resource.data.workspaceId);
+        && (!hasWorkspace() || request.resource.data.workspaceId == resource.data.workspaceId)
+        && (!isBranchAccess()
+          || (request.resource.data.keys().hasAny(['branch'])
+            && request.resource.data.branch == myProfile().get('branch', '')));
+    }
+
+    function memberInMyBranch(memberId) {
+      let memberPath = /databases/$(database)/documents/members/$(memberId);
+      return !isBranchAccess()
+        || (exists(memberPath)
+          && get(memberPath).data.get('branch', '') == myProfile().get('branch', '')
+          && get(memberPath).data.get('workspaceId', '') == myWorkspaceId());
+    }
+
+    function branchRecordInScope(data) {
+      return (!hasWorkspace()
+          || isNationalAccess()
+          || (data.keys().hasAny(['workspaceId'])
+            && data.workspaceId == myWorkspaceId()))
+        && (!isBranchAccess()
+          || data.get('name', '') == myProfile().get('branch', ''));
     }
 
     function canReadMembers() {
@@ -68,6 +107,83 @@ service cloud.firestore {
       return hasProfile() && myRole() == 'super_admin';
     }
 
+    function isActiveSuperAdmin() {
+      return isSuperAdmin()
+        && (!myProfile().keys().hasAny(['status'])
+          || myProfile().get('status', '') == 'ACTIVE');
+    }
+
+    function isNationalSuperAdmin() {
+      return isActiveSuperAdmin()
+        && (myProfile().get('accessLevel', '') == 'national' || myWorkspaceId() == '');
+    }
+
+    function isRegionalSuperAdmin() {
+      return isActiveSuperAdmin()
+        && myProfile().get('accessLevel', '') == 'regional';
+    }
+
+    function canReviewAccessRequest(data) {
+      return (isNationalSuperAdmin()
+          && data.get('accessLevel', '') == 'regional')
+        || (isRegionalSuperAdmin()
+          && data.get('accessLevel', '') == 'branch'
+          && data.get('region', '') == myProfile().get('region', ''));
+    }
+
+    function validAccessRequest() {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'displayName',
+          'email',
+          'accessLevel',
+          'region',
+          'branch',
+          'workspaceName',
+          'status',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'displayName',
+          'email',
+          'accessLevel',
+          'region',
+          'branch',
+          'workspaceName',
+          'status',
+          'createdAt'
+        ])
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 100
+        && data.email is string
+        && data.email == request.auth.token.email
+        && data.accessLevel in ['regional', 'branch']
+        && data.region in [
+          'Greater Accra',
+          'Ashanti',
+          'Western',
+          'Central',
+          'Eastern A',
+          'Eastern B',
+          'Brong Ahafo (BA)',
+          'Volta',
+          'Outside Ghana'
+        ]
+        && data.branch is string
+        && data.workspaceName is string
+        && ((data.accessLevel == 'branch'
+          && data.branch.size() >= 2
+            && data.branch.size() <= 120
+            && data.workspaceName == '')
+          || (data.accessLevel == 'regional'
+            && data.branch == ''
+            && data.workspaceName.size() >= 3
+            && data.workspaceName.size() <= 100))
+        && data.status == 'PENDING'
+        && data.createdAt == request.time;
+    }
+
     function canManageChurchRecords() {
       return signedIn() && myRole() in [
         'super_admin',
@@ -78,14 +194,204 @@ service cloud.firestore {
     }
 
     function canManageFinances() {
-      return signedIn() && myRole() in [
+      return signedIn() && !isBranchAccess() && myRole() in [
         'super_admin',
         'church_admin'
       ];
     }
 
+    function canManageScopedFinances() {
+      return canManageFinances()
+        || (isBranchAccess() && myRole() in ['super_admin', 'church_admin']);
+    }
+
+    function isRegionalAccess() {
+      return hasProfile()
+        && hasWorkspace()
+        && !isBranchAccess()
+        && myProfile().get('accessLevel', 'regional') == 'regional';
+    }
+
+    function validFundraisingCampaign() {
+      let data = request.resource.data;
+      return data.keys().hasAll([
+          'workspaceId',
+          'workspaceName',
+          'region',
+          'name',
+          'status',
+          'duesGroupTargets',
+          'createdAt',
+          'createdBy',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'workspaceId',
+          'workspaceName',
+          'region',
+          'name',
+          'status',
+          'duesGroupTargets',
+          'createdAt',
+          'createdBy',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.workspaceId is string
+        && data.workspaceId.size() > 0
+        && exists(/databases/$(database)/documents/workspaces/$(data.workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(data.workspaceId)).data.region == data.region
+        && data.workspaceName is string
+        && data.workspaceName.size() > 0
+        && data.workspaceName.size() <= 100
+        && data.region is string
+        && data.region.size() > 0
+        && data.region.size() <= 80
+        && data.name is string
+        && data.name.size() >= 3
+        && data.name.size() <= 100
+        && data.status == 'ACTIVE'
+        && validFundraisingTargets(data.duesGroupTargets)
+        && data.createdAt == request.time
+        && data.createdBy == request.auth.uid
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validFundraisingBranchTarget(targetId) {
+      let data = request.resource.data;
+      let campaignPath = /databases/$(database)/documents/fundraising_campaigns/$(data.campaignId);
+      let branchPath = /databases/$(database)/documents/branches/$(data.branchId);
+      return data.keys().hasAll([
+          'campaignId',
+          'workspaceId',
+          'workspaceName',
+          'region',
+          'branchId',
+          'branch',
+          'status',
+          'duesGroupTargets',
+          'memberCounts',
+          'perMemberTargets',
+          'createdAt',
+          'createdBy',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'campaignId',
+          'workspaceId',
+          'workspaceName',
+          'region',
+          'branchId',
+          'branch',
+          'status',
+          'duesGroupTargets',
+          'memberCounts',
+          'perMemberTargets',
+          'createdAt',
+          'createdBy',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && data.campaignId is string
+        && data.branchId is string
+        && targetId == data.campaignId + '_' + data.branchId
+        && data.workspaceId == myWorkspaceId()
+        && data.workspaceName is string
+        && data.region is string
+        && data.branch is string
+        && data.status == 'ACTIVE'
+        && exists(campaignPath)
+        && get(campaignPath).data.status == 'ACTIVE'
+        && get(campaignPath).data.workspaceId == data.workspaceId
+        && get(campaignPath).data.region == data.region
+        && exists(branchPath)
+        && get(branchPath).data.workspaceId == data.workspaceId
+        && get(branchPath).data.region == data.region
+        && get(branchPath).data.name == data.branch
+        && data.workspaceName is string
+        && data.workspaceName.size() > 0
+        && data.workspaceName.size() <= 100
+        && data.region is string
+        && data.region.size() > 0
+        && data.region.size() <= 80
+        && data.branch.size() >= 2
+        && data.branch.size() <= 120
+        && validFundraisingBranchMaps(
+          data.duesGroupTargets,
+          data.memberCounts,
+          data.perMemberTargets
+        )
+        && data.createdAt == request.time
+        && data.createdBy == request.auth.uid
+        && data.updatedAt == request.time
+        && data.updatedBy == request.auth.uid;
+    }
+
+    function validFundraisingTargets(targets) {
+      return targets is map
+        && targets.keys().hasAll([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && targets.keys().hasOnly([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && validFundraisingTarget(targets, 'dues_group_1')
+        && validFundraisingTarget(targets, 'dues_group_2')
+        && validFundraisingTarget(targets, 'dues_group_3')
+        && validFundraisingTarget(targets, 'dues_group_4')
+        && validFundraisingTarget(targets, 'dues_group_5');
+    }
+
+    function validFundraisingTarget(targets, groupId) {
+      return targets[groupId] is int
+        && targets[groupId] >= 0
+        && targets[groupId] <= 10000000000;
+    }
+
+    function validFundraisingBranchMaps(targets, memberCounts, perMemberTargets) {
+      return validFundraisingTargets(targets)
+        && memberCounts is map
+        && memberCounts.keys().hasAll([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && memberCounts.keys().hasOnly([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && perMemberTargets is map
+        && perMemberTargets.keys().hasAll([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && perMemberTargets.keys().hasOnly([
+          'dues_group_1', 'dues_group_2', 'dues_group_3', 'dues_group_4', 'dues_group_5'
+        ])
+        && validFundraisingGroup(targets, memberCounts, perMemberTargets, 'dues_group_1')
+        && validFundraisingGroup(targets, memberCounts, perMemberTargets, 'dues_group_2')
+        && validFundraisingGroup(targets, memberCounts, perMemberTargets, 'dues_group_3')
+        && validFundraisingGroup(targets, memberCounts, perMemberTargets, 'dues_group_4')
+        && validFundraisingGroup(targets, memberCounts, perMemberTargets, 'dues_group_5');
+    }
+
+    function validFundraisingGroup(targets, memberCounts, perMemberTargets, groupId) {
+      return targets[groupId] is int
+        && targets[groupId] >= 0
+        && targets[groupId] <= 10000000000
+        && memberCounts[groupId] is int
+        && memberCounts[groupId] >= 0
+        && memberCounts[groupId] <= 100000
+        && perMemberTargets[groupId] is int
+        && perMemberTargets[groupId] >= 0
+        && perMemberTargets[groupId] <= 10000000000;
+    }
+
+    function isFundraisingTransaction(data) {
+      return data.keys().hasAny(['fundraisingCampaignId']);
+    }
+
     function canManageChurchSettings() {
-      return signedIn() && myRole() in [
+      return signedIn() && !isBranchAccess() && myRole() in [
         'super_admin',
         'church_admin'
       ];
@@ -274,9 +580,10 @@ service cloud.firestore {
 
     match /workspaces/{workspaceId} {
       allow get: if signedIn() && (request.auth.uid == workspaceId
-        || (isSuperAdmin() && (!hasWorkspace() || workspaceId == myWorkspaceId())));
+        || (isSuperAdmin()
+          && (!hasWorkspace() || isNationalAccess() || workspaceId == myWorkspaceId())));
       allow list: if isSuperAdmin()
-        && (!hasWorkspace() || resource.data.ownerUid == request.auth.uid);
+        && (!hasWorkspace() || isNationalAccess() || resource.data.ownerUid == request.auth.uid);
       allow create: if signedIn()
         && workspaceId == request.auth.uid
         && request.resource.data.keys().hasAll(['name', 'region', 'ownerUid'])
@@ -302,26 +609,60 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /branches/{branchId} {
+      allow get, list: if canReadMembers() && branchRecordInScope(resource.data);
+      allow create: if canManageChurchRecords()
+        && creatingInMyWorkspace()
+        && request.resource.data.keys().hasAll([
+          'id',
+          'name',
+          'region',
+          'leader',
+          'createdAt',
+          'createdBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'name',
+          'region',
+          'leader',
+          'createdAt',
+          'createdBy',
+          'workspaceId'
+        ])
+        && request.resource.data.id == branchId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 120
+        && request.resource.data.region is string
+        && request.resource.data.region.size() > 0
+        && request.resource.data.region.size() <= 80
+        && request.resource.data.leader is string
+        && request.resource.data.leader.size() <= 120
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if canManageChurchRecords() && inMyWorkspace();
+    }
+
     match /users/{userId} {
       allow get: if signedIn() && (request.auth.uid == userId
-        || (isSuperAdmin() && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId())));
-      allow list: if isSuperAdmin()
+        || (isSuperAdmin() && !isBranchAccess()
+          && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId())));
+      allow list: if isSuperAdmin() && !isBranchAccess()
         && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId());
-      allow create: if signedIn() && (
-        (request.auth.uid == userId
-          && request.resource.data.get('role', '') == 'super_admin'
-          && request.resource.data.get('workspaceId', '') is string
-          && request.resource.data.get('workspaceId', '') == userId)
-        || (isSuperAdmin()
-          && (!hasWorkspace() || request.resource.data.workspaceId == myWorkspaceId()))
-      );
-      allow update: if isSuperAdmin()
-        && (!hasWorkspace()
-          || (resource.data.keys().hasAny(['workspaceId'])
-            && resource.data.workspaceId == myWorkspaceId()
-            && request.resource.data.workspaceId == resource.data.workspaceId));
-      allow delete: if isSuperAdmin()
+      allow create, update: if false;
+      allow delete: if isSuperAdmin() && !isBranchAccess()
         && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId());
+    }
+
+    match /access_requests/{requestId} {
+      allow create: if signedIn()
+        && request.auth.uid == requestId
+        && validAccessRequest();
+      allow get: if signedIn()
+        && (request.auth.uid == requestId || canReviewAccessRequest(resource.data));
+      allow list: if canReviewAccessRequest(resource.data);
     }
 
     match /members/{memberId} {
@@ -372,7 +713,11 @@ service cloud.firestore {
     }
 
     match /member_private_contacts/{memberId} {
-      allow read: if canWriteMembers() && inMyWorkspace();
+      allow read: if canWriteMembers()
+        && (!hasWorkspace()
+          || (resource.data.keys().hasAny(['workspaceId'])
+            && resource.data.workspaceId == myWorkspaceId()))
+        && memberInMyBranch(memberId);
       allow create, update: if canWriteMembers()
         && existsAfter(/databases/$(database)/documents/members/$(memberId))
         && (!hasWorkspace() || (
@@ -380,6 +725,8 @@ service cloud.firestore {
           && request.resource.data.keys().hasAny(['workspaceId'])
           && request.resource.data.workspaceId == myWorkspaceId()
         ))
+        && (!isBranchAccess()
+          || getAfter(/databases/$(database)/documents/members/$(memberId)).data.branch == myProfile().get('branch', ''))
         && request.resource.data.keys().hasAll([
           'fatherName',
           'fatherPhone',
@@ -461,7 +808,11 @@ service cloud.firestore {
           || request.resource.data.children.size() == 0)
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if isSuperAdmin() && inMyWorkspace();
+      allow delete: if isSuperAdmin()
+        && (!hasWorkspace()
+          || (resource.data.keys().hasAny(['workspaceId'])
+            && resource.data.workspaceId == myWorkspaceId()))
+        && memberInMyBranch(memberId);
     }
 
     match /attendance_events/{eventId} {
@@ -481,7 +832,8 @@ service cloud.firestore {
           'memberMarks',
           'recordedBy',
           'createdAt',
-          'workspaceId'
+          'workspaceId',
+          'branch'
         ])
         && request.resource.data.eventName is string
         && request.resource.data.eventName.size() > 0
@@ -526,7 +878,8 @@ service cloud.firestore {
           'status',
           'createdAt',
           'createdBy',
-          'workspaceId'
+          'workspaceId',
+          'branch'
         ])
         && request.resource.data.firstName is string
         && request.resource.data.firstName.size() > 0
@@ -585,13 +938,16 @@ service cloud.firestore {
           'summary',
           'createdAt',
           'createdBy',
-          'workspaceId'
+          'workspaceId',
+          'branch'
         ])
         && request.resource.data.visitorId is string
         && request.resource.data.visitorId.size() > 0
         && exists(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId))
         && (!hasWorkspace()
           || get(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId)).data.workspaceId == myWorkspaceId())
+        && (!isBranchAccess()
+          || get(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId)).data.branch == myProfile().get('branch', ''))
         && request.resource.data.date is string
         && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
         && request.resource.data.type in [
@@ -608,10 +964,52 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    match /financial_transactions/{transactionId} {
-      allow read: if canManageFinances() && inMyWorkspace();
+    match /fundraising_campaigns/{campaignId} {
+      allow get, list: if canReadMembers()
+        && (!hasWorkspace() || isNationalAccess() || resource.data.workspaceId == myWorkspaceId());
       allow create: if canManageFinances()
+        && isNationalAccess()
+        && validFundraisingCampaign();
+      allow update: if canManageFinances()
+        && isNationalAccess()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && request.resource.data.status == 'CLOSED'
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    match /fundraising_branch_targets/{targetId} {
+      allow get, list: if canReadMembers()
+        && (!hasWorkspace() || isNationalAccess() || resource.data.workspaceId == myWorkspaceId())
+        && (!isBranchAccess() || resource.data.branch == myProfile().get('branch', ''));
+      allow create: if canManageFinances()
+        && isRegionalAccess()
+        && validFundraisingBranchTarget(targetId);
+      allow update, delete: if false;
+    }
+
+    match /fundraising_payment_balances/{balanceId} {
+      allow read, write: if false;
+    }
+
+    match /financial_transactions/{transactionId} {
+      allow read: if (canManageFinances() && inMyWorkspace())
+        || (isBranchAccess()
+          && inMyWorkspace()
+          && (!resource.data.keys().hasAny(['memberId'])
+            || resource.data.get('memberId', null) == null
+            || memberInMyBranch(resource.data.get('memberId', ''))));
+      allow create: if canManageScopedFinances()
+        && !isFundraisingTransaction(request.resource.data)
         && creatingInMyWorkspace()
+        && (!isBranchAccess()
+          || (request.resource.data.get('memberId', null) == null
+            || memberInMyBranch(request.resource.data.get('memberId', ''))))
         && request.resource.data.keys().hasAll([
           'type',
           'amountPesewas',
@@ -637,7 +1035,8 @@ service cloud.firestore {
           'memberName',
           'recordedBy',
           'createdAt',
-          'workspaceId'
+          'workspaceId',
+          'branch'
         ])
         && request.resource.data.type in [
           'welfare_contribution',

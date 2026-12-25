@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { CircleDollarSign, Clock3, Plus, Settings, Trash2, Users } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
+import { isBranchProfile } from "./workspace.js";
 import { workspaceSettingsId } from "./workspace.js";
 
 const SETTINGS_ROLES = new Set(["super_admin", "church_admin"]);
@@ -27,7 +28,7 @@ export default function ChurchSettingsPage({ db, user, profile, workspaceId = ""
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const canWrite = SETTINGS_ROLES.has(profile?.role);
+  const canWrite = !isBranchProfile(profile) && SETTINGS_ROLES.has(profile?.role);
 
   useEffect(() => {
     setDraft(settings || DEFAULT_CHURCH_SETTINGS);

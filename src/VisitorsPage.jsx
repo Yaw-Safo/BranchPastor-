@@ -11,7 +11,7 @@ import {
 } from "firebase/firestore";
 import { CalendarDays, MapPin, Plus, Search, Users } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
-import { withWorkspace, workspaceCollection } from "./workspace.js";
+import { accessCollection, isBranchProfile, withWorkspace } from "./workspace.js";
 
 const WRITER_ROLES = new Set([
   "super_admin",
@@ -65,6 +65,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     consentToContact: false,
   });
   const canWrite = WRITER_ROLES.has(profile?.role);
+  const branchScoped = isBranchProfile(profile);
   const filteredVisitors = useMemo(() => {
     const search = visitorSearch.trim().toLowerCase();
     return [...visitors]
@@ -95,7 +96,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     if (!db || !user) return undefined;
     setLoading(true);
     return onSnapshot(
-      workspaceCollection(db, "visitors", workspaceId),
+      accessCollection(db, "visitors", profile, branchScoped ? { branchField: "branch" } : {}),
       (snapshot) => {
         setVisitors(snapshot.docs.map((record) => ({
           id: record.id,
@@ -108,7 +109,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
         setLoading(false);
       },
     );
-  }, [db, user, workspaceId]);
+  }, [db, user, profile, workspaceId, branchScoped]);
 
   useEffect(() => {
     if (!db || !selectedVisitorId || !canWrite) {
@@ -121,7 +122,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     setInteractionError("");
     return onSnapshot(
       query(
-        workspaceCollection(db, "visitor_interactions", workspaceId),
+        accessCollection(db, "visitor_interactions", profile, branchScoped ? { branchField: "branch" } : {}),
         where("visitorId", "==", selectedVisitorId),
       ),
       (snapshot) => {
@@ -133,7 +134,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
         setInteractionsLoading(false);
       },
     );
-  }, [db, selectedVisitorId, canWrite, workspaceId]);
+  }, [db, selectedVisitorId, canWrite, profile, workspaceId, branchScoped]);
 
   async function submit(event) {
     event.preventDefault();
@@ -146,6 +147,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     setNotice("");
     try {
       await setDoc(doc(collection(db, "visitors")), withWorkspace(workspaceId, {
+        ...(branchScoped ? { branch: profile.branch || "" } : {}),
         firstName: form.firstName.trim(),
         surname: form.surname.trim(),
         phone: form.phone.trim(),
@@ -202,6 +204,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     setNotice("");
     try {
       await setDoc(doc(collection(db, "visitor_interactions")), withWorkspace(workspaceId, {
+        ...(branchScoped ? { branch: profile.branch || "" } : {}),
         visitorId: selectedVisitor.id,
         date: interactionForm.date,
         type: interactionForm.type,

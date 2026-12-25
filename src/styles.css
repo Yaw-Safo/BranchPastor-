@@ -674,6 +674,35 @@ h1, h2, p { margin-top: 0; }
 .visitor-interaction-entry p, .visitor-no-interactions { color: #64758a; font-size: 9px; line-height: 1.5; margin: 5px 0 0; }
 .visitor-no-interactions { color: #909baa; }
 
+.select-menu { min-width: 0; position: relative; width: 100%; }
+.select-menu-trigger { align-items: center; background: #fff; border: 1px solid #dce5f0; border-radius: 9px; color: #344861; display: flex; font-size: 10px; font-weight: 600; gap: 8px; justify-content: space-between; min-height: 36px; padding: 0 10px; text-align: left; transition: background .15s, border-color .15s, box-shadow .15s; width: 100%; }
+.select-menu-trigger:hover:not(:disabled) { background: #f8fbf9; border-color: #c7d9cf; }
+.select-menu-trigger:focus-visible { border-color: #66ad8d; box-shadow: 0 0 0 3px #53a77c20; outline: none; }
+.select-menu-trigger:disabled { cursor: not-allowed; opacity: .6; }
+.select-menu-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-menu-value.is-placeholder { color: #929eaa; font-weight: 500; }
+.select-menu-chevron { color: #77899b; flex: 0 0 auto; transition: transform .16s ease; }
+.select-menu-trigger.is-open .select-menu-chevron { transform: rotate(180deg); }
+.select-menu-bare { flex: 1; min-width: 0; }
+.select-menu-trigger-bare { background: transparent; border: 0; border-radius: 8px; min-height: 38px; padding: 0 2px; }
+.select-menu-trigger-bare:hover:not(:disabled) { background: transparent; border-color: transparent; }
+.select-menu-popup { animation: select-menu-enter .14s ease-out both; background: #fff; border: 1px solid #e2eae5; border-radius: 12px; box-shadow: 0 14px 36px #183c2b26; display: flex; flex-direction: column; overflow: hidden; padding: 5px; z-index: 1000; }
+.select-menu-search { align-items: center; background: #f6f9f7; border: 1px solid #e6ede8; border-radius: 8px; color: #84968c; display: flex; flex: 0 0 auto; gap: 7px; margin-bottom: 4px; padding: 0 9px; }
+.select-menu-search input { background: transparent; border: 0; color: #344861; font-size: 10px; height: 33px; min-width: 0; outline: none; width: 100%; }
+.select-menu-search input::placeholder { color: #96a49c; }
+.select-menu-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.select-menu-option { align-items: center; background: transparent; border: 0; border-radius: 8px; color: #405468; display: flex; gap: 9px; justify-content: space-between; min-height: 34px; padding: 7px 9px; text-align: left; width: 100%; }
+.select-menu-option:hover:not(:disabled), .select-menu-option.is-active { background: #f0f7f2; color: #1f6d50; }
+.select-menu-option.is-selected { color: #176247; }
+.select-menu-option:disabled { color: #aab3ad; cursor: not-allowed; }
+.select-menu-option-text { min-width: 0; }
+.select-menu-option strong, .select-menu-option small { display: block; }
+.select-menu-option strong { font-size: 10px; font-weight: 600; }
+.select-menu-option small { color: #8b9a91; font-size: 8px; line-height: 1.4; margin-top: 3px; }
+.select-menu-check { color: #27815e; flex: 0 0 auto; }
+.select-menu-empty { color: #87958d; font-size: 10px; padding: 13px 9px; text-align: center; }
+@keyframes select-menu-enter { from { opacity: 0; transform: translateY(-4px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+
 .login-page { align-items: center; background: #dfe9e3; display: flex; justify-content: center; min-height: 100vh; overflow-x: hidden; padding: clamp(14px, 2.2vh, 26px) 24px; position: relative; }
 .login-scenery { background: #dfe9e3 url("/backgroud.jpg") center 24% / cover no-repeat; filter: saturate(.92); inset: 0; overflow: hidden; pointer-events: none; position: absolute; transform: scale(1.01); }
 .login-scenery::after { background: linear-gradient(115deg, #f8fbf9eb 0%, #eef5f1c4 42%, #163d3040 100%); content: ""; inset: 0; position: absolute; }
@@ -704,9 +733,6 @@ h1, h2, p { margin-top: 0; }
 .login-input-wrap > svg { flex: 0 0 auto; }
 .login-input-wrap input { background: transparent; border: 0; color: #213b30; flex: 1; font-size: 11px; height: 38px; min-width: 0; outline: none; padding: 0; }
 .login-input-wrap input::placeholder { color: #a4b5ad; }
-.login-input-wrap select { appearance: none; -webkit-appearance: none; background: transparent; border: 0; color: #213b30; cursor: pointer; flex: 1; font-size: 11px; font-weight: 500; height: 38px; min-width: 0; outline: none; padding: 0; width: 100%; }
-.login-input-wrap select option { color: #213b30; background: #fff; }
-.login-select-chevron { color: #7e988c; flex: 0 0 auto; pointer-events: none; }
 .login-eye { align-items: center; background: transparent; border: 0; border-radius: 8px; color: #86a094; display: inline-flex; flex: 0 0 28px; height: 28px; justify-content: center; width: 28px; }
 .login-eye:hover { background: #eef5f1; color: #1f6d50; }
 .login-hint { align-items: flex-start; color: #81958c; display: flex; font-size: 9px; gap: 6px; line-height: 1.45; margin: -1px 0 12px; }
@@ -740,7 +766,7 @@ h1, h2, p { margin-top: 0; }
 .login-art-feature strong { color: #f2fbf6; font-size: 9px; }
 .login-art-feature small { color: #a9c9ba; font-size: 8px; line-height: 1.45; margin-top: 3px; }
 .login-preview { align-self: center; animation: login-float 6s ease-in-out infinite; flex: 0 0 252px; width: 252px; }
-.login-preview-card { backdrop-filter: blur(16px); background: #ffffffe6; border: 1px solid #fff; border-radius: 24px; box-shadow: 0 26px 70px #143c3024; padding: 16px; }
+.login-preview-card { animation: region-preview-in .32s ease-out both; backdrop-filter: blur(16px); background: #ffffffe6; border: 1px solid #fff; border-radius: 24px; box-shadow: 0 26px 70px #143c3024; padding: 16px; }
 .login-preview-head { align-items: center; display: flex; gap: 9px; }
 .login-preview-head img { border-radius: 50%; flex: 0 0 34px; height: 34px; object-fit: contain; width: 34px; }
 .login-preview-head > div { flex: 1; min-width: 0; }
@@ -767,6 +793,7 @@ h1, h2, p { margin-top: 0; }
 @keyframes login-spin { to { transform: rotate(360deg); } }
 @keyframes login-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
 @keyframes bar-rise { from { opacity: .35; transform: scaleY(0); } to { opacity: 1; transform: scaleY(1); } }
+@keyframes region-preview-in { from { opacity: .65; transform: translateY(7px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes rise-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .field input, .field select { background: #fff; border: 1px solid #dce5f0; border-radius: 9px; color: #344861; min-width: 0; outline: none; transition: border-color .15s, box-shadow .15s, background .15s; }
@@ -1359,7 +1386,7 @@ h1, h2, p { margin-top: 0; }
   .visitor-pipeline-card { padding: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .welcome-row, .stat-card, .membership-overview, .member-breakdown-track span, .attendance-rate-meter b, .finance-bar, .attendance-bar-track > span, .finance-breakdown-row i b, .login-preview, .login-preview-chart span { animation: none !important; }
+  .welcome-row, .stat-card, .membership-overview, .member-breakdown-track span, .attendance-rate-meter b, .finance-bar, .attendance-bar-track > span, .finance-breakdown-row i b, .login-preview, .login-preview-card, .login-preview-chart span, .select-menu-popup { animation: none !important; }
 }
 @media print {
   body * { visibility: hidden !important; }
@@ -1391,4 +1418,112 @@ h1, h2, p { margin-top: 0; }
   body:not(.print-id-card-only) .report-table-scroll { overflow: visible; }
   body:not(.print-id-card-only) .report-table { min-width: 0; }
   body:not(.print-id-card-only) .report-table th, body:not(.print-id-card-only) .report-table td { border: 1px solid #d7dde5; color: #1d2939; font-size: 7px; padding: 5px; white-space: normal; }
+}
+
+/* Shared role-platform theme */
+.app-shell { --canvas: #f6f7f2; --line: #e5e9df; --green: #2c7650; --green-dark: #205f40; --green-soft: #e9f2e8; }
+.app-shell .sidebar { background: linear-gradient(165deg, #153c31 0%, #194b38 58%, #203e35 100%); box-shadow: 10px 0 35px #173b2b18; }
+.app-shell .church-switcher { background: #ffffff0c; border-color: #ffffff20; }
+.app-shell .church-avatar { background: linear-gradient(135deg, #cfe9c9, #e5d9af); color: #244c37; }
+.app-shell .nav-heading { color: #a6c1ac; }
+.app-shell .nav-heading-spaced { margin: 19px 0 5px 9px; }
+.app-shell .main-nav { gap: 3px; }
+.app-shell .nav-item { border-radius: 10px; }
+.app-shell .nav-item.active { background: linear-gradient(115deg, #43815a, #55845c); box-shadow: 0 7px 18px #0d241c42; }
+.app-shell .main-content { background: radial-gradient(ellipse at 94% 0, #eaf0df 0, transparent 27%), var(--canvas); }
+.app-shell .topbar { border-color: #e5e9df; box-shadow: 0 4px 18px #243b2d08; }
+.app-shell .secure-label { color: #39744c; }
+.app-shell .page-wrap { padding-top: 29px; }
+.app-shell .welcome-row { background: radial-gradient(circle at 92% 0, #e5edcf 0, transparent 35%), linear-gradient(120deg, #fff 0%, #fbfcf5 62%, #f6f7ed 100%); border-color: #e6e9db; box-shadow: 0 12px 30px #293d2710; }
+.app-shell .welcome-row .eyebrow { background: #edf3e3; color: #426c48; }
+.app-shell .welcome-row h1 { color: #203b2c; }
+.app-shell .panel { border-color: #e5e9df; box-shadow: 0 12px 30px #293d270a; }
+.app-shell .button-primary { background: linear-gradient(115deg, #2e704b, #438157); box-shadow: 0 7px 16px #28634224; }
+.app-shell .button-primary:hover:not(:disabled) { background: linear-gradient(115deg, #205c3c, #326d47); }
+.app-shell .quick-action-card { border-color: #e5e9df; }
+.app-shell .quick-action-card:hover:not(:disabled) { border-color: #bbd2b8; }
+.app-shell .quick-actions-grid { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+
+.fundraising-create-panel, .fundraising-campaign-panel, .fundraising-member-panel { padding: 21px; }
+.fundraising-create-panel { margin-bottom: 17px; }
+.fundraising-create-panel .management-heading { margin-bottom: 17px; }
+.fundraising-target-grid { display: grid; gap: 11px; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); margin-top: 16px; }
+.fundraising-target-card { background: linear-gradient(150deg, #fff, #f7faf4); border: 1px solid #e5ebdf; border-radius: 13px; display: grid; gap: 10px; padding: 13px; }
+.fundraising-group-heading { align-items: center; display: flex; justify-content: space-between; }
+.fundraising-group-heading strong { color: #334a38; font-size: 10px; }
+.fundraising-group-heading small { align-items: center; color: #859286; display: flex; font-size: 8px; gap: 4px; }
+.fundraising-amount-input { align-items: center; background: #fff; border: 1px solid #dfe7dc; border-radius: 8px; display: flex; gap: 8px; padding: 0 9px; }
+.fundraising-amount-input > span { color: #778675; font-size: 9px; font-weight: 700; }
+.fundraising-amount-input input { background: transparent; border: 0; min-width: 0; outline: 0; padding: 9px 0; width: 100%; }
+.fundraising-share-preview { color: #52805c; font-size: 8px; font-weight: 700; min-height: 12px; }
+.fundraising-form-footer { align-items: center; border-top: 1px solid #edf0e8; color: #859083; display: flex; flex-wrap: wrap; font-size: 8px; gap: 12px; justify-content: space-between; margin-top: 16px; padding-top: 13px; }
+.fundraising-workspace { align-items: start; display: grid; gap: 16px; grid-template-columns: minmax(230px, .68fr) minmax(0, 1.8fr); }
+.fundraising-campaign-panel .management-heading, .fundraising-member-panel .management-heading { margin-bottom: 14px; }
+.fundraising-count { align-items: center; background: #edf3e9; border-radius: 99px; color: #4c7552; display: flex; font-size: 9px; font-weight: 800; height: 25px; justify-content: center; min-width: 25px; padding: 0 7px; }
+.fundraising-campaign-list { display: grid; gap: 7px; }
+.fundraising-campaign-option { align-items: center; background: #fff; border: 1px solid #edf0e9; border-radius: 11px; color: inherit; display: flex; gap: 9px; min-width: 0; padding: 10px; text-align: left; transition: background .16s, border-color .16s; width: 100%; }
+.fundraising-campaign-option:hover, .fundraising-campaign-option.selected { background: #f5f9f1; border-color: #c7d8bd; }
+.fundraising-campaign-icon { align-items: center; background: #edf3e6; border-radius: 9px; color: #4e7952; display: flex; flex: 0 0 32px; height: 32px; justify-content: center; }
+.fundraising-campaign-copy { flex: 1; min-width: 0; }
+.fundraising-campaign-copy strong, .fundraising-campaign-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fundraising-campaign-copy strong { color: #344a38; font-size: 9px; }
+.fundraising-campaign-copy small { color: #8b9588; font-size: 7px; margin-top: 4px; }
+.fundraising-status { background: #f1f2ef; border-radius: 99px; color: #80877e; font-size: 7px; font-weight: 800; padding: 5px 7px; }
+.fundraising-status.active { background: #e9f3e8; color: #3e744d; }
+.fundraising-detail { display: grid; gap: 13px; min-width: 0; }
+.fundraising-detail-heading { align-items: center; display: flex; flex-wrap: wrap; gap: 13px; justify-content: space-between; padding: 19px 20px; }
+.fundraising-detail-heading h2 { color: #274330; font: 800 18px Manrope, sans-serif; margin: 10px 0 4px; }
+.fundraising-detail-heading p { color: #859083; font-size: 9px; margin: 0; }
+.fundraising-detail-heading .eyebrow { color: #4c7654; }
+.fundraising-detail-heading .button-quiet { min-height: 34px; }
+.fundraising-group-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
+.fundraising-group-card { background: linear-gradient(150deg, #fff, #fafbf6); padding: 14px; }
+.fundraising-group-card-top, .fundraising-group-metrics, .fundraising-group-footer { align-items: center; display: flex; justify-content: space-between; }
+.fundraising-group-card-top { color: #697868; font-size: 9px; font-weight: 700; }
+.fundraising-group-icon { align-items: center; background: #edf3e6; border-radius: 8px; color: #5a805d; display: flex; height: 29px; justify-content: center; width: 29px; }
+.fundraising-group-target { color: #274b34; display: block; font: 800 20px Manrope, sans-serif; margin: 12px 0; }
+.fundraising-group-metrics { border-top: 1px solid #edf0e9; color: #859083; font-size: 8px; padding: 8px 0; }
+.fundraising-group-metrics strong { color: #4b5f4c; font-size: 8px; }
+.fundraising-group-progress { background: #edf0e9; border-radius: 99px; height: 5px; margin-top: 5px; overflow: hidden; }
+.fundraising-group-progress span { background: linear-gradient(90deg, #4e8b5d, #89ad66); border-radius: inherit; display: block; height: 100%; transition: width .25s ease; }
+.fundraising-group-footer { color: #71816f; font-size: 8px; margin-top: 7px; }
+.fundraising-group-footer span:last-child { color: #46734c; font-weight: 800; }
+.fundraising-scope-note { color: #9a8359; display: block; font-size: 7px; line-height: 1.4; margin-top: 9px; }
+.fundraising-member-panel { min-width: 0; }
+.fundraising-member-table { min-width: 760px; }
+.fundraising-member-table th { color: #7a8877; font-size: 8px; }
+.fundraising-member-table td { color: #647262; font-size: 9px; }
+.fundraising-member-table td strong { color: #354a39; font-size: 9px; }
+.fundraising-remaining { color: #9e752d !important; font-weight: 700; }
+.fundraising-paid { color: #34744b !important; font-weight: 700; }
+.fundraising-record-button { align-items: center; background: #eff5e9; border: 1px solid #dce8d4; border-radius: 7px; color: #4b704d; display: inline-flex; font-size: 8px; font-weight: 700; gap: 4px; min-height: 28px; padding: 0 8px; }
+.fundraising-record-button:hover:not(:disabled) { background: #e4efdc; }
+.fundraising-record-button:disabled { cursor: not-allowed; opacity: .45; }
+.fundraising-private-note { color: #9a9f97; font-size: 8px; }
+.fundraising-payment-form { align-items: end; background: #f7f9f3; border: 1px solid #e8ede2; border-radius: 12px; display: grid; gap: 10px; grid-template-columns: minmax(130px, 1.5fr) minmax(110px, .8fr) minmax(130px, 1fr) auto auto; margin-top: 14px; padding: 13px; }
+.fundraising-payment-form > div:first-child strong, .fundraising-payment-form > div:first-child span { display: block; }
+.fundraising-payment-form > div:first-child strong { color: #364c39; font-size: 9px; }
+.fundraising-payment-form > div:first-child span { color: #778675; font-size: 8px; margin-top: 4px; }
+.fundraising-payment-form .field { margin: 0; }
+.fundraising-payment-form .field > span { color: #778675; font-size: 8px; }
+.fundraising-payment-form input, .fundraising-payment-form select { min-height: 34px; }
+.fundraising-payment-form .button { min-height: 34px; padding: 0 10px; }
+.fundraising-payment-form .form-error { grid-column: 1 / -1; margin: 0; }
+.fundraising-empty-note { color: #879284; font-size: 8px; margin: 12px 0 0; }
+
+@media (max-width: 1100px) {
+  .fundraising-workspace { grid-template-columns: minmax(200px, .7fr) minmax(0, 1.5fr); }
+  .fundraising-payment-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .fundraising-workspace { grid-template-columns: 1fr; }
+  .fundraising-campaign-list { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+  .fundraising-payment-form { grid-template-columns: 1fr 1fr; }
+  .fundraising-payment-form > div:first-child, .fundraising-payment-form .form-error { grid-column: 1 / -1; }
+}
+@media (max-width: 500px) {
+  .fundraising-create-panel, .fundraising-campaign-panel, .fundraising-member-panel { padding: 15px; }
+  .fundraising-campaign-list, .fundraising-group-grid { grid-template-columns: 1fr; }
+  .fundraising-payment-form { grid-template-columns: 1fr; }
+  .fundraising-payment-form > div:first-child, .fundraising-payment-form .form-error { grid-column: auto; }
 }

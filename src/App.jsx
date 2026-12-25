@@ -3,10 +3,14 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
 } from "firebase/firestore";
 import {
@@ -36,6 +40,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  HandCoins,
   CalendarDays,
   LayoutDashboard,
   Loader2,
@@ -68,6 +73,8 @@ import VisitorsPage from "./VisitorsPage.jsx";
 import ChurchSettingsPage from "./ChurchSettingsPage.jsx";
 import ReportsPage from "./ReportsPage.jsx";
 import BranchesPage from "./BranchesPage.jsx";
+import FundraisingPage from "./FundraisingPage.jsx";
+import SelectMenu from "./SelectMenu.jsx";
 import { DEFAULT_CHURCH_SETTINGS, normalizeChurchSettings } from "./churchSettings.js";
 import {
   ACCESS_LEVELS,
@@ -177,6 +184,7 @@ const TEAM_ROLES = [
   { value: "data_entry_officer", label: "Data entry officer", detail: "Register members and enter attendance" },
   { value: "read_only", label: "Read-only user", detail: "View permitted records and reports" },
 ];
+const SIGNUP_ACCESS_LEVELS = ACCESS_LEVELS.filter((level) => level.value !== "national");
 
 function getAge(dateOfBirth) {
   if (!dateOfBirth) return null;
@@ -673,10 +681,13 @@ function printMemberIdCard() {
 function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, notice, busy }) {
   const [mode, setMode] = useState("login");
   const [showPassword, setShowPassword] = useState(false);
+  const [showcaseRegionIndex, setShowcaseRegionIndex] = useState(0);
   const [loginForm, setLoginForm] = useState({ email: "", password: "" });
   const [signupForm, setSignupForm] = useState({
     displayName: "",
+    accessLevel: "regional",
     region: "",
+    branch: "",
     workspaceName: "",
     email: "",
     password: "",
@@ -686,6 +697,35 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
   const [resetBusy, setResetBusy] = useState(false);
   const isSignup = mode === "signup";
   const formError = localError || error;
+  const isBranchSignup = signupForm.accessLevel === "branch";
+  const signupAccessOptions = SIGNUP_ACCESS_LEVELS.map((level) => ({
+    value: level.value,
+    label: level.label,
+    description: level.detail,
+  }));
+  const regionOptions = GHANA_REGIONS.map((region) => ({ value: region, label: region }));
+  useEffect(() => {
+    if (isSignup && signupForm.region) return undefined;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
+    const timer = window.setInterval(() => {
+      setShowcaseRegionIndex((current) => (current + 1) % GHANA_REGIONS.length);
+    }, 4500);
+    return () => window.clearInterval(timer);
+  }, [isSignup, signupForm.region]);
+  const previewRegion = isSignup && signupForm.region
+    ? signupForm.region
+    : GHANA_REGIONS[showcaseRegionIndex];
+  const previewRegionIndex = Math.max(0, GHANA_REGIONS.indexOf(previewRegion));
+  const previewMembers = 184 + previewRegionIndex * 27;
+  const previewAttendance = 78 + (previewRegionIndex * 7) % 17;
+  const previewGrowth = 9 + previewRegionIndex * 2;
+  const previewBars = Array.from(
+    { length: 6 },
+    (_, index) => 34 + ((previewRegionIndex * 19 + index * 13) % 55),
+  );
+  const previewRegionName = previewRegion === "Outside Ghana"
+    ? "Outside Ghana"
+    : `${previewRegion} Region`;
 
   function switchMode(nextMode) {
     setMode(nextMode);
@@ -702,6 +742,9 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
         if (!current.workspaceName || current.workspaceName === previousAutoName) {
           next.workspaceName = regionWorkspaceName(value);
         }
+      }
+      if (field === "accessLevel" && value === "branch" && current.region) {
+        next.workspaceName = regionWorkspaceName(current.region);
       }
       return next;
     });
@@ -727,11 +770,19 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
       setLocalError("Choose your region to create the workspace.");
       return;
     }
+    if (!["regional", "branch"].includes(signupForm.accessLevel)) {
+      setLocalError("Choose Regional or Branch access.");
+      return;
+    }
     if (signupForm.displayName.trim().length < 2) {
       setLocalError("Enter your full name.");
       return;
     }
-    if (signupForm.workspaceName.trim().length < 3) {
+    if (signupForm.accessLevel === "branch" && signupForm.branch.trim().length < 2) {
+      setLocalError("Enter the branch you are managing.");
+      return;
+    }
+    if (signupForm.accessLevel !== "branch" && signupForm.workspaceName.trim().length < 3) {
       setLocalError("Enter a workspace name with at least 3 characters.");
       return;
     }
@@ -744,8 +795,12 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
       return;
     }
     onSignup({
+      accessLevel: signupForm.accessLevel,
       region: signupForm.region,
-      workspaceName: signupForm.workspaceName.trim(),
+      branch: signupForm.accessLevel === "branch" ? signupForm.branch.trim() : "",
+      workspaceName: signupForm.accessLevel === "branch"
+        ? regionWorkspaceName(signupForm.region)
+        : signupForm.workspaceName.trim(),
       displayName: signupForm.displayName.trim(),
       email: signupForm.email.trim(),
       password: signupForm.password,
@@ -833,51 +888,98 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                       </div>
                     </label>
                     <label className="login-field">
-                      <span>Region</span>
+                      <span>Email address</span>
                       <div className="login-input-wrap">
-                        <MapPin size={16} aria-hidden="true" />
-                        <select
-                          value={signupForm.region}
-                          onChange={(event) => updateSignup("region", event.target.value)}
+                        <Mail size={16} aria-hidden="true" />
+                        <input
+                          autoComplete="email"
+                          type="email"
+                          maxLength={254}
+                          value={signupForm.email}
+                          onChange={(event) => updateSignup("email", event.target.value)}
+                          placeholder="you@kamog.org"
                           required
-                        >
-                          <option value="">Select region</option>
-                          {GHANA_REGIONS.map((region) => (
-                            <option key={region} value={region}>{region}</option>
-                          ))}
-                        </select>
-                        <ChevronDown size={15} className="login-select-chevron" aria-hidden="true" />
+                        />
                       </div>
                     </label>
                   </div>
-                  <label className="login-field">
-                    <span>Workspace name</span>
-                    <div className="login-input-wrap">
-                      <Building2 size={16} aria-hidden="true" />
-                      <input
-                        maxLength={100}
-                        value={signupForm.workspaceName}
-                        onChange={(event) => updateSignup("workspaceName", event.target.value)}
-                        placeholder="e.g. Ashanti Region Workspace"
-                        required
-                      />
+                  <div className="login-field-grid">
+                    <label className="login-field">
+                      <span>Access level</span>
+                      <div className="login-input-wrap login-select-wrap">
+                        <ShieldCheck size={16} aria-hidden="true" />
+                        <SelectMenu
+                          bare
+                          className="login-select-menu"
+                          ariaLabel="Access level"
+                          value={signupForm.accessLevel}
+                          onChange={(value) => updateSignup("accessLevel", value)}
+                          options={signupAccessOptions}
+                          placeholder="Select access"
+                        />
+                      </div>
+                    </label>
+                    <label className="login-field">
+                      <span>Region</span>
+                      <div className="login-input-wrap login-select-wrap">
+                        <MapPin size={16} aria-hidden="true" />
+                        <SelectMenu
+                          bare
+                          searchable
+                          className="login-select-menu"
+                          ariaLabel="Region"
+                          value={signupForm.region}
+                          onChange={(value) => updateSignup("region", value)}
+                          options={regionOptions}
+                          placeholder="Select region"
+                          searchPlaceholder="Search regions…"
+                        />
+                      </div>
+                    </label>
+                  </div>
+                  {isBranchSignup ? (
+                    <div className="login-field-grid">
+                      <label className="login-field">
+                        <span>Branch name</span>
+                        <div className="login-input-wrap">
+                          <Building2 size={16} aria-hidden="true" />
+                          <input
+                            maxLength={120}
+                            value={signupForm.branch}
+                            onChange={(event) => updateSignup("branch", event.target.value)}
+                            placeholder="e.g. Kumasi Central"
+                            required
+                          />
+                        </div>
+                      </label>
+                      <label className="login-field">
+                        <span>Regional workspace</span>
+                        <div className="login-input-wrap login-input-readonly">
+                          <Building2 size={16} aria-hidden="true" />
+                          <input
+                            readOnly
+                            tabIndex={-1}
+                            value={signupForm.region ? regionWorkspaceName(signupForm.region) : "Choose a region first"}
+                            aria-label="Regional workspace"
+                          />
+                        </div>
+                      </label>
                     </div>
-                  </label>
-                  <label className="login-field">
-                    <span>Email address</span>
-                    <div className="login-input-wrap">
-                      <Mail size={16} aria-hidden="true" />
-                      <input
-                        autoComplete="email"
-                        type="email"
-                        maxLength={254}
-                        value={signupForm.email}
-                        onChange={(event) => updateSignup("email", event.target.value)}
-                        placeholder="you@kamog.org"
-                        required
-                      />
-                    </div>
-                  </label>
+                  ) : (
+                    <label className="login-field">
+                      <span>Workspace name</span>
+                      <div className="login-input-wrap">
+                        <Building2 size={16} aria-hidden="true" />
+                        <input
+                          maxLength={100}
+                          value={signupForm.workspaceName}
+                          onChange={(event) => updateSignup("workspaceName", event.target.value)}
+                          placeholder="e.g. Ashanti Region Workspace"
+                          required
+                        />
+                      </div>
+                    </label>
+                  )}
                   <div className="login-field-grid">
                     <label className="login-field">
                       <span>Password</span>
@@ -920,7 +1022,9 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                   </div>
                   <p className="login-hint">
                     <ShieldCheck size={13} aria-hidden="true" />
-                    You’ll be the workspace administrator and can invite your team afterwards.
+                    {isBranchSignup
+                      ? "Branch access is limited to this branch and requires approval from a Regional or National Super Administrator."
+                      : "Regional workspace access is granted after approval from a National Super Administrator."}
                   </p>
                 </>
               ) : (
@@ -1039,18 +1143,18 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
         </section>
 
         <aside className="login-preview" aria-hidden="true">
-          <div className="login-preview-card">
+          <div className="login-preview-card" key={previewRegion}>
             <div className="login-preview-head">
               <img src="/Logo.png" alt="" />
-              <div><strong>Ashanti Region</strong><span>Workspace overview</span></div>
+              <div><strong>{previewRegionName}</strong><span>Workspace overview</span></div>
               <span className="login-preview-live"><i /> Live</span>
             </div>
             <div className="login-preview-stats">
-              <div><span>Members</span><strong>248</strong><small>+12 this month</small></div>
-              <div><span>Attendance</span><strong>87%</strong><small>Last service</small></div>
+              <div><span>Members</span><strong>{previewMembers}</strong><small>+{previewGrowth} this month</small></div>
+              <div><span>Attendance</span><strong>{previewAttendance}%</strong><small>Last service</small></div>
             </div>
             <div className="login-preview-chart">
-              {[42, 62, 54, 76, 68, 92].map((height, index) => (
+              {previewBars.map((height, index) => (
                 <span key={index} style={{ height: `${height}%` }} />
               ))}
             </div>
@@ -1340,7 +1444,19 @@ function AbsenteeMonitoring({ members, attendanceEvents, loading, canExport, onV
   );
 }
 
-function MemberForm({ onClose, onSave, saving, error, departments = [], duesGroups = [], member = null, privateContacts = null }) {
+function MemberForm({
+  onClose,
+  onSave,
+  saving,
+  error,
+  departments = [],
+  duesGroups = [],
+  member = null,
+  privateContacts = null,
+  profile = null,
+  branches = [],
+}) {
+  const isBranchMember = profile ? normalizeAccessLevel(profile) === "branch" : false;
   const [form, setForm] = useState(() => {
     const initialForm = {
       firstName: "",
@@ -1361,7 +1477,7 @@ function MemberForm({ onClose, onSave, saving, error, departments = [], duesGrou
       homeTown: "",
       region: "",
       residentialAddress: "",
-      branch: "",
+      branch: isBranchMember ? profile?.branch || "" : "",
       department: "",
       specialGroup: "",
       category: "",
@@ -1426,6 +1542,7 @@ function MemberForm({ onClose, onSave, saving, error, departments = [], duesGrou
           initialForm.churchAffiliation = "Main Stream";
         }
       }
+      if (isBranchMember) initialForm.branch = profile?.branch || initialForm.branch;
       initialForm.membershipDate = member.membershipDate || "";
       initialForm.fatherName = privateContacts?.fatherName || "";
       initialForm.fatherPhone = privateContacts?.fatherPhone || "";
@@ -1461,6 +1578,17 @@ function MemberForm({ onClose, onSave, saving, error, departments = [], duesGrou
   const yokaAffiliation = form.churchAffiliation ||
     (SABBATH_SCHOOL_CLASSES.includes(form.sabbathClass) ? "Sabbath school" : "");
   const selectedDuesGroup = getMemberDuesGroup(form, duesGroups);
+  const branchOptions = useMemo(() => {
+    const regionsByName = new Map();
+    for (const branch of branches) {
+      if (!branch?.name) continue;
+      if (!regionsByName.has(branch.name)) regionsByName.set(branch.name, branch.region || "");
+    }
+    if (form.branch && !regionsByName.has(form.branch)) regionsByName.set(form.branch, "Current branch");
+    return [...regionsByName.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, region]) => ({ value: name, label: name, description: region }));
+  }, [branches, form.branch]);
   const hasEducationLevel = Boolean(form.educationLevel && form.educationLevel !== "None");
 
   function update(field, value) {
@@ -1600,7 +1728,26 @@ function MemberForm({ onClose, onSave, saving, error, departments = [], duesGrou
           <div className="form-section-title"><span>02</span> Church membership</div>
           <div className="form-grid two">
             <Field label="Church branch / congregation">
-              <input value={form.branch} onChange={(e) => update("branch", e.target.value)} />
+              {isBranchMember ? (
+                <input value={profile?.branch || ""} readOnly aria-label="Assigned branch" />
+              ) : branchOptions.length ? (
+                <SelectMenu
+                  value={form.branch}
+                  onChange={(value) => update("branch", value)}
+                  options={branchOptions}
+                  ariaLabel="Church branch or congregation"
+                  placeholder="Select branch"
+                  searchable
+                  searchPlaceholder="Search branches…"
+                />
+              ) : (
+                <input
+                  value={form.branch}
+                  maxLength={120}
+                  onChange={(e) => update("branch", e.target.value)}
+                  placeholder="Enter branch name"
+                />
+              )}
             </Field>
             <Field label="Department or fellowship">
               <input list="church-department-options" value={form.department} onChange={(e) => update("department", e.target.value)} />
@@ -2075,6 +2222,7 @@ function MemberProfileDialog({
   financialTargetLoading,
   savingFinancialTargets,
   canManageFinances,
+  canViewFinancialHistory,
   canEdit,
   updating,
   error,
@@ -2556,7 +2704,7 @@ function MemberProfileDialog({
               <ProfileField label="Baptized by" value={member.baptizedBy} />
             </div>
           </section>
-          {canManageFinances && (
+          {canViewFinancialHistory && (
             <section className="member-profile-section member-profile-section--wide member-financial-history">
               <div className="member-finance-heading">
                 <div>
@@ -2608,7 +2756,8 @@ function MemberProfileDialog({
                   </select>
                 </label>
               </div>
-              <section className="member-financial-targets" aria-label="Monthly member amount targets">
+              {canManageFinances && (
+                <section className="member-financial-targets" aria-label="Monthly member amount targets">
                 <div className="member-financial-targets-heading">
                   <div>
                     <h4>Monthly amount targets</h4>
@@ -2683,7 +2832,8 @@ function MemberProfileDialog({
                 >
                   {savingFinancialTargets ? "Saving targets…" : "Save monthly targets"}
                 </button>
-              </section>
+                </section>
+              )}
               {financeDateRange.valid ? (
                 <>
                   <div className="member-finance-summary">
@@ -2791,7 +2941,15 @@ function ParentLivingCheckbox({ parent, value = "", onChange }) {
 }
 
 function TeamManagement({
+  profile,
+  branches = [],
   members,
+  accessRequests = [],
+  accessRequestsLoading,
+  accessRequestsError,
+  accessRequestBusyUid,
+  accessRequestNotice,
+  onApproveAccessRequest,
   loading,
   currentUserId,
   onCreate,
@@ -2801,34 +2959,147 @@ function TeamManagement({
   notice,
   error,
 }) {
+  const callerAccessLevel = normalizeAccessLevel(profile);
+  const isNationalCaller = callerAccessLevel === "national";
+  const availableAccessLevels = isNationalCaller
+    ? ACCESS_LEVELS.filter((level) => level.value !== "branch")
+    : ACCESS_LEVELS.filter((level) => level.value === "branch");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("church_admin");
+  const [accessLevel, setAccessLevel] = useState(isNationalCaller ? "regional" : "branch");
+  const [region, setRegion] = useState(isNationalCaller ? "" : profile?.region || "");
+  const [branch, setBranch] = useState("");
   const [confirmSuperAdmin, setConfirmSuperAdmin] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const needsRegion = accessLevel !== "national";
+  const needsBranch = accessLevel === "branch";
+  const regionOptions = GHANA_REGIONS.map((item) => ({ value: item, label: item }));
+  const accessOptions = availableAccessLevels.map((level) => ({
+    value: level.value,
+    label: level.label,
+    description: level.detail,
+  }));
+  const roleOptions = TEAM_ROLES.map((teamRole) => ({
+    value: teamRole.value,
+    label: teamRole.label,
+    description: teamRole.detail,
+  }));
+  const branchOptions = useMemo(
+    () => branches
+      .filter((item) => !needsRegion || normalizeName(item.region) === normalizeName(region))
+      .map((item) => ({
+        value: item.name,
+        label: item.name,
+        description: item.leader ? `Leader: ${item.leader}` : item.region || "Registered branch",
+      }))
+      .sort((left, right) => left.label.localeCompare(right.label)),
+    [branches, needsRegion, region],
+  );
 
   async function submit(event) {
     event.preventDefault();
-    const created = await onCreate({ displayName, email, role });
+    setLocalError("");
+    if (needsRegion && !region) {
+      setLocalError("Choose the region this account will manage.");
+      return;
+    }
+    if (needsBranch && branch.trim().length < 2) {
+      setLocalError("Choose or enter the branch this account will manage.");
+      return;
+    }
+    const created = await onCreate({
+      displayName,
+      email,
+      role,
+      accessLevel,
+      region: needsRegion ? region : "",
+      branch: needsBranch ? branch.trim() : "",
+    });
     if (created) {
       setDisplayName("");
       setEmail("");
       setRole("church_admin");
+      setAccessLevel(isNationalCaller ? "regional" : "branch");
+      setRegion(isNationalCaller ? "" : profile?.region || "");
+      setBranch("");
       setConfirmSuperAdmin(false);
+      setLocalError("");
     }
   }
+
+  const scopeDescription = accessLevel === "national"
+    ? "across the national network"
+    : accessLevel === "regional"
+      ? `across ${region || "this region"}`
+      : `for ${branch || "this branch"}${region ? `, ${region}` : ""}`;
 
   return (
     <>
       <section className="welcome-row members-welcome">
         <div>
-          <span className="eyebrow"><ShieldCheck size={13} /> ADMINISTRATOR SETTINGS</span>
+          <span className="eyebrow"><ShieldCheck size={13} /> ACCESS &amp; PERMISSIONS</span>
           <h1>Manage users</h1>
-          <p>Invite trusted officers and choose what they can access.</p>
+          <p>Create accounts and assign National, Regional or Branch access with a clear scope.</p>
         </div>
+        <span className={`access-level-pill access-level-${callerAccessLevel}`}>
+          <ShieldCheck size={14} /> {accessLevelMeta(profile).label}
+        </span>
+      </section>
+      <section className="panel team-list-panel">
+        <div className="panel-heading team-list-heading">
+          <div>
+            <h2>Access requests</h2>
+            <p>
+              {isNationalCaller
+                ? "Approve Regional access requests."
+                : `Review Branch access requests for ${profile?.region || "your region"}.`}
+            </p>
+          </div>
+          <span className="school-total">
+            {accessRequestsLoading ? "Loading…" : `${accessRequests.length} pending`}
+          </span>
+        </div>
+        {accessRequestsError && <p className="form-error team-feedback" role="alert">{accessRequestsError}</p>}
+        {accessRequestNotice && <p className="team-success" role="status">{accessRequestNotice}</p>}
+        {accessRequestsLoading ? (
+          <div className="table-state">Loading access requests…</div>
+        ) : accessRequests.length === 0 ? (
+          <EmptyState title="No access requests pending" detail="New sign-up requests that match your approval scope will appear here." />
+        ) : (
+          <div className="team-list">
+            {accessRequests.map((accessRequest) => (
+              <article className="team-member-row" key={accessRequest.id}>
+                <div className="team-member-avatar">{(accessRequest.displayName || accessRequest.email || "?")[0].toUpperCase()}</div>
+                <div className="team-member-details">
+                  <strong>{accessRequest.displayName || "Unnamed applicant"}</strong>
+                  <span>
+                    {accessRequest.email}
+                    {" · "}
+                    {accessRequest.accessLevel === "regional"
+                      ? `${accessRequest.region} Regional access`
+                      : `${accessRequest.branch} · ${accessRequest.region}`}
+                  </span>
+                </div>
+                <span className={`access-level-pill access-level-${accessRequest.accessLevel}`}>
+                  {accessLevelMeta(accessRequest).shortLabel}
+                </span>
+                <button
+                  type="button"
+                  className="button button-primary resend-button"
+                  disabled={Boolean(accessRequestBusyUid)}
+                  onClick={() => onApproveAccessRequest(accessRequest.id)}
+                >
+                  {accessRequestBusyUid === accessRequest.id ? "Approving…" : "Approve access"}
+                </button>
+              </article>
+            ))}
+          </div>
+        )}
       </section>
       <section className="panel team-create-panel">
         <div className="panel-heading">
-          <div><h2>Add a team member</h2><p>We’ll email them a secure link to set their password.</p></div>
+          <div><h2>Add a team member</h2><p>We will email them a secure link to set their password.</p></div>
           <div className="team-heading-icon"><UserPlus size={18} /></div>
         </div>
         <form className="team-create-form" onSubmit={submit}>
@@ -2852,18 +3123,94 @@ function TeamManagement({
                 required
               />
             </Field>
-            <Field label="Access role" required>
-              <select value={role} onChange={(event) => {
-                setRole(event.target.value);
-                setConfirmSuperAdmin(false);
-              }}>
-                {TEAM_ROLES.map((teamRole) => (
-                  <option value={teamRole.value} key={teamRole.value}>{teamRole.label}</option>
-                ))}
-              </select>
+            <Field label="System role" required>
+              <SelectMenu
+                value={role}
+                onChange={(value) => {
+                  setRole(value);
+                  setConfirmSuperAdmin(false);
+                }}
+                options={roleOptions}
+                ariaLabel="System role"
+                placeholder="Choose role"
+              />
             </Field>
           </div>
-          <p className="role-help">{TEAM_ROLES.find((teamRole) => teamRole.value === role)?.detail}</p>
+          <div className="form-grid three team-scope-grid">
+            <Field label="Access category" required>
+              <SelectMenu
+                value={accessLevel}
+                onChange={(value) => {
+                  setAccessLevel(value);
+                  setLocalError("");
+                }}
+                options={accessOptions}
+                ariaLabel="Access category"
+                placeholder="Choose access"
+                searchable={false}
+                disabled={availableAccessLevels.length === 1}
+              />
+            </Field>
+            {needsRegion ? (
+              <Field label="Region" required>
+                <SelectMenu
+                  value={region}
+                  onChange={(value) => {
+                    setRegion(value);
+                    setBranch("");
+                    setLocalError("");
+                  }}
+                  options={regionOptions}
+                  ariaLabel="Region"
+                  placeholder="Select region"
+                  searchable
+                  searchPlaceholder="Search regions…"
+                  disabled={!isNationalCaller}
+                />
+              </Field>
+            ) : (
+              <Field label="Scope">
+                <input readOnly value="All 9 regions and branches" aria-label="National scope" />
+              </Field>
+            )}
+            {needsBranch ? (
+              <Field label="Branch" required>
+                {branchOptions.length ? (
+                  <SelectMenu
+                    value={branch}
+                    onChange={setBranch}
+                    options={branchOptions}
+                    ariaLabel="Branch"
+                    placeholder="Select branch"
+                    searchable
+                    searchPlaceholder="Search branches…"
+                  />
+                ) : (
+                  <input
+                    maxLength={120}
+                    value={branch}
+                    onChange={(event) => setBranch(event.target.value)}
+                    placeholder="Enter branch name"
+                    required
+                  />
+                )}
+              </Field>
+            ) : needsRegion ? (
+              <Field label="Scope">
+                <input
+                  readOnly
+                  value={accessLevel === "regional" ? "All branches in this region" : "National network"}
+                  aria-label="Access scope"
+                />
+              </Field>
+            ) : null}
+          </div>
+          <p className="role-help">
+            {TEAM_ROLES.find((teamRole) => teamRole.value === role)?.detail}
+            {branchOptions.length === 0 && needsBranch
+              ? " No branches are registered for this region yet—enter the branch name or add it from Regions & branches."
+              : ""}
+          </p>
           {role === "super_admin" && (
             <label className="consent-check team-confirm">
               <input
@@ -2872,9 +3219,10 @@ function TeamManagement({
                 onChange={(event) => setConfirmSuperAdmin(event.target.checked)}
                 required
               />
-              <span>This person will have full access to member information and user permissions.</span>
+              <span>This person will have full membership and user-management permissions {scopeDescription}.</span>
             </label>
           )}
+          {localError && <p className="form-error team-feedback" role="alert">{localError}</p>}
           {error && <p className="form-error team-feedback" role="alert">{error}</p>}
           {notice && <p className="team-success" role="status">{notice}</p>}
           <div className="team-form-actions">
@@ -2890,43 +3238,55 @@ function TeamManagement({
 
       <section className="panel team-list-panel">
         <div className="panel-heading team-list-heading">
-          <div><h2>Church team</h2><p>People with access to this workspace</p></div>
+          <div>
+            <h2>Church team</h2>
+            <p>{isNationalCaller ? "People with access across the national network" : `People with access in ${profile?.region || "your region"}`}</p>
+          </div>
           <span className="school-total">{members.length} {members.length === 1 ? "account" : "accounts"}</span>
         </div>
         {loading ? (
           <div className="table-state">Loading team accounts…</div>
         ) : members.length === 0 ? (
-          <EmptyState title="No team profiles found" detail="Refresh this page or ask another Super Administrator to check account access." />
+          <EmptyState title="No team profiles found" detail="Add a team member above or ask a National Administrator to check access." />
         ) : (
           <div className="team-list">
             {[...members]
               .sort((left, right) => (left.displayName || "").localeCompare(right.displayName || ""))
-              .map((member) => (
-                <article className="team-member-row" key={member.id}>
-                  <div className="team-member-avatar">{(member.displayName || member.email || "?")[0].toUpperCase()}</div>
-                  <div className="team-member-details">
-                    <strong>{member.displayName || "Unnamed team member"}{member.id === currentUserId && <span className="you-tag">YOU</span>}</strong>
-                    <span>{member.email || "Email not on profile"}</span>
-                  </div>
-                  <span className={`role-pill ${member.role === "super_admin" ? "role-pill-admin" : ""}`}>{ROLE_LABELS[member.role] || member.role}</span>
-                  {member.email && (
-                    <button
-                      className="button button-quiet resend-button"
-                      disabled={busyUid === member.id}
-                      onClick={() => onResendInvite(member.id, member.email)}
-                    >
-                      {busyUid === member.id ? "Sending…" : "Send password link"}
-                    </button>
-                  )}
-                </article>
-              ))}
+              .map((member) => {
+                const memberAccessLevel = normalizeAccessLevel(member);
+                const memberAccessMeta = accessLevelMeta(member);
+                const scope = memberAccessLevel === "national"
+                  ? "All regions"
+                  : memberAccessLevel === "regional"
+                    ? member.region || "Region not set"
+                    : [member.branch, member.region].filter(Boolean).join(", ") || "Branch not set";
+                return (
+                  <article className="team-member-row" key={member.id}>
+                    <div className="team-member-avatar">{(member.displayName || member.email || "?")[0].toUpperCase()}</div>
+                    <div className="team-member-details">
+                      <strong>{member.displayName || "Unnamed team member"}{member.id === currentUserId && <span className="you-tag">YOU</span>}</strong>
+                      <span>{member.email || "Email not on profile"}{scope ? ` · ${scope}` : ""}</span>
+                    </div>
+                    <span className={`access-level-pill access-level-${memberAccessLevel}`}>{memberAccessMeta.shortLabel}</span>
+                    <span className={`role-pill ${member.role === "super_admin" ? "role-pill-admin" : ""}`}>{ROLE_LABELS[member.role] || member.role}</span>
+                    {member.email && (
+                      <button
+                        className="button button-quiet resend-button"
+                        disabled={busyUid === member.id}
+                        onClick={() => onResendInvite(member.id, member.email)}
+                      >
+                        {busyUid === member.id ? "Sending…" : "Send password link"}
+                      </button>
+                    )}
+                  </article>
+                );
+              })}
           </div>
         )}
       </section>
     </>
   );
 }
-
 export default function App() {
   const [user, setUser] = useState(null);
   const [db, setDb] = useState(null);
@@ -2966,6 +3326,12 @@ export default function App() {
   const [teamBusyUid, setTeamBusyUid] = useState("");
   const [teamError, setTeamError] = useState("");
   const [teamNotice, setTeamNotice] = useState("");
+  const [accessRequests, setAccessRequests] = useState([]);
+  const [accessRequestsLoading, setAccessRequestsLoading] = useState(false);
+  const [accessRequestsError, setAccessRequestsError] = useState("");
+  const [accessRequestBusyUid, setAccessRequestBusyUid] = useState("");
+  const [accessRequestNotice, setAccessRequestNotice] = useState("");
+  const [ownAccessRequest, setOwnAccessRequest] = useState(null);
   const [updatingMemberId, setUpdatingMemberId] = useState("");
   const [memberNotice, setMemberNotice] = useState("");
   const [selectedMemberId, setSelectedMemberId] = useState("");
@@ -2977,6 +3343,15 @@ export default function App() {
   const [savingFinancialTargets, setSavingFinancialTargets] = useState(false);
   const [focusService, setFocusService] = useState(0);
   const [activityDateKey, setActivityDateKey] = useState(() => localDateKey(new Date()));
+  const [branches, setBranches] = useState([]);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchesError, setBranchesError] = useState("");
+  const [workspaces, setWorkspaces] = useState([]);
+  const [workspacesError, setWorkspacesError] = useState("");
+  const accessLevel = profile ? normalizeAccessLevel(profile) : "regional";
+  const isNationalAccess = accessLevel === "national";
+  const isBranchAccess = accessLevel === "branch";
+  const accessMeta = profile ? accessLevelMeta(profile) : ACCESS_LEVELS[1];
 
   useEffect(() => onAuthStateChanged(auth, (nextUser) => {
     setUser(nextUser);
@@ -3043,6 +3418,20 @@ export default function App() {
   }, [user, db]);
 
   useEffect(() => {
+    if (!user || !db || profile) {
+      setOwnAccessRequest(null);
+      return undefined;
+    }
+    return onSnapshot(
+      doc(db, "access_requests", user.uid),
+      (snapshot) => setOwnAccessRequest(snapshot.exists()
+        ? { id: snapshot.id, ...snapshot.data() }
+        : null),
+      (error) => setDataError(`Could not load your access request: ${error.message}`),
+    );
+  }, [user, db, profile]);
+
+  useEffect(() => {
     if (!user || !db || !profile) {
       setChurchSettings(DEFAULT_CHURCH_SETTINGS);
       setSettingsError("");
@@ -3060,19 +3449,22 @@ export default function App() {
 
   useEffect(() => {
     if (!user || !profile || !db) {
+      setMembers([]);
       setMembersReady(false);
+      setMembersLoading(false);
       return undefined;
     }
     setMembersLoading(true);
     setMembersReady(false);
     setDataError("");
     return onSnapshot(
-      workspaceCollection(db, "members", profile.workspaceId || ""),
+      accessCollection(db, "members", profile, { branchField: "branch" }),
       (snapshot) => {
-        setMembers(snapshot.docs.map((document) => ({
+        const records = snapshot.docs.map((document) => ({
           id: document.id,
           ...document.data(),
-        })));
+        }));
+        setMembers(isBranchAccess ? records.filter((member) => memberMatchesBranch(member, profile)) : records);
         setMembersLoading(false);
         setMembersReady(true);
       },
@@ -3082,7 +3474,55 @@ export default function App() {
         setMembersReady(false);
       },
     );
-  }, [user, profile, db]);
+  }, [user, profile, db, isBranchAccess]);
+
+  useEffect(() => {
+    if (!user || !profile || !db) {
+      setBranches([]);
+      setBranchesLoading(false);
+      setBranchesError("");
+      return undefined;
+    }
+    setBranchesLoading(true);
+    setBranchesError("");
+    const branchQuery = isBranchAccess
+      ? accessCollection(db, "branches", profile, { branchField: "name" })
+      : accessCollection(db, "branches", profile);
+    return onSnapshot(
+      branchQuery,
+      (snapshot) => {
+        const records = snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data(),
+        }));
+        setBranches(records);
+        setBranchesLoading(false);
+      },
+      (error) => {
+        setBranchesError(`Could not load branch records: ${error.message}`);
+        setBranchesLoading(false);
+      },
+    );
+  }, [user, profile, db, isBranchAccess]);
+
+  useEffect(() => {
+    if (!user || !profile || !db || !isNationalAccess) {
+      setWorkspaces([]);
+      setWorkspacesError("");
+      return undefined;
+    }
+    setWorkspacesError("");
+    return onSnapshot(
+      collection(db, "workspaces"),
+      (snapshot) => {
+        setWorkspaces(snapshot.docs.map((document) => ({
+          id: document.id,
+          ...document.data(),
+        })));
+      },
+      (error) => setWorkspacesError(`Could not load regional workspaces: ${error.message}`),
+    );
+  }, [user, profile, db, isNationalAccess]);
 
   useEffect(() => {
     if (!user || !profile || !db) {
@@ -3101,7 +3541,14 @@ export default function App() {
     const subscribe = (collectionName, update, label, setLoading, readyKey) => {
       setLoading(true);
       unsubscribers.push(onSnapshot(
-        workspaceCollection(db, collectionName, profile.workspaceId || ""),
+        accessCollection(
+          db,
+          collectionName,
+          profile,
+          isBranchAccess && ["visitors", "attendance_events", "financial_transactions"].includes(collectionName)
+            ? { branchField: "branch" }
+            : {},
+        ),
         (snapshot) => {
           update(snapshot.docs.map((document) => ({
             id: document.id,
@@ -3133,19 +3580,19 @@ export default function App() {
       setFinancialLoading(false);
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [user, profile, db]);
+  }, [user, profile, db, isBranchAccess]);
 
   const workspaceId = profile?.workspaceId || "";
 
   useEffect(() => {
-    if (!user || profile?.role !== "super_admin" || !db || activePage !== "Manage users") {
+    if (!user || profile?.role !== "super_admin" || isBranchAccess || !db || activePage !== "Manage users") {
       setTeamMembers([]);
       return undefined;
     }
     setTeamLoading(true);
     setTeamError("");
     return onSnapshot(
-      workspaceCollection(db, "users", profile.workspaceId || ""),
+      accessCollection(db, "users", profile),
       (snapshot) => {
         setTeamMembers(snapshot.docs.map((document) => ({
           id: document.id,
@@ -3158,10 +3605,47 @@ export default function App() {
         setTeamLoading(false);
       },
     );
-  }, [user, profile, db, activePage]);
+  }, [user, profile, db, activePage, isBranchAccess]);
+
+  useEffect(() => {
+    if (!user || profile?.role !== "super_admin" || isBranchAccess || !db || activePage !== "Manage users") {
+      setAccessRequests([]);
+      setAccessRequestsLoading(false);
+      setAccessRequestsError("");
+      return undefined;
+    }
+    setAccessRequestsLoading(true);
+    setAccessRequestsError("");
+    const requests = collection(db, "access_requests");
+    const requestsQuery = isNationalAccess
+      ? query(
+        requests,
+        where("accessLevel", "==", "regional"),
+        where("status", "==", "PENDING"),
+      )
+      : query(
+        requests,
+        where("accessLevel", "==", "branch"),
+        where("region", "==", profile.region || ""),
+      );
+    return onSnapshot(
+      requestsQuery,
+      (snapshot) => {
+        setAccessRequests(snapshot.docs
+          .map((document) => ({ id: document.id, ...document.data() }))
+          .filter((accessRequest) => accessRequest.status === "PENDING"));
+        setAccessRequestsLoading(false);
+      },
+      (error) => {
+        setAccessRequestsError(`Could not load access requests: ${error.message}`);
+        setAccessRequestsLoading(false);
+      },
+    );
+  }, [user, profile, db, activePage, isBranchAccess, isNationalAccess]);
 
   const canEdit = WRITABLE_ROLES.has(profile?.role);
   const canDeleteMembers = profile?.role === "super_admin";
+  const canManageUsers = profile?.role === "super_admin" && !isBranchAccess;
   useEffect(() => {
     if (!db || !selectedMemberId || !canEdit) {
       setPrivateMemberContacts(null);
@@ -3184,7 +3668,7 @@ export default function App() {
     );
   }, [db, selectedMemberId, canEdit]);
   useEffect(() => {
-    if (!db || !selectedMemberId || !FINANCE_ROLES.has(profile?.role)) {
+    if (!db || !selectedMemberId || isBranchAccess || !FINANCE_ROLES.has(profile?.role)) {
       setMemberFinancialTarget(null);
       setMemberFinancialTargetLoading(false);
       return undefined;
@@ -3202,16 +3686,36 @@ export default function App() {
         setMemberFinancialTargetLoading(false);
       },
     );
-  }, [db, selectedMemberId, profile?.role]);
+  }, [db, selectedMemberId, profile?.role, isBranchAccess]);
   const canManageChurchRecords = [
     "super_admin",
     "church_admin",
     "education_coordinator",
     "data_entry_officer",
   ].includes(profile?.role);
-  const canManageFinances = FINANCE_ROLES.has(profile?.role);
+  const canManageFinances = FINANCE_ROLES.has(profile?.role) && !isBranchAccess;
+  const canViewFinancialRecords = FINANCE_ROLES.has(profile?.role);
+  useEffect(() => {
+    if (!profile) return;
+    if (isBranchAccess && ![
+      "Dashboard",
+      "Membership",
+      "Regions & branches",
+      "Attendance",
+      "Finance",
+      "Fundraising",
+      "Visitors",
+      "SMS portal",
+      "Reports",
+      "Settings",
+    ].includes(activePage)) {
+      setActivePage("Dashboard");
+    } else if (activePage === "Manage users" && !canManageUsers) {
+      setActivePage("Dashboard");
+    }
+  }, [profile, isBranchAccess, activePage, canManageUsers]);
   const canCalculateMembershipActivity =
-    canManageFinances && membersReady && activityRecordsReady;
+    canViewFinancialRecords && membersReady && activityRecordsReady;
   const membersWithActivityStatus = useMemo(() => {
     if (!canCalculateMembershipActivity) return members;
     return members.map((member) => {
@@ -3264,7 +3768,7 @@ export default function App() {
     };
     void syncActivityStatuses();
   }, [canCalculateMembershipActivity, db, members, membersWithActivityStatus]);
-  const reportLoading = membersLoading || attendanceLoading || visitorsLoading || (canManageFinances && financialLoading);
+  const reportLoading = membersLoading || attendanceLoading || visitorsLoading || (canViewFinancialRecords && financialLoading);
   const filteredMembers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     const minimumAge = memberFilters.ageMin === "" ? null : Number(memberFilters.ageMin);
@@ -3485,12 +3989,19 @@ export default function App() {
     }
   }
 
-  async function handleSignup({ region, workspaceName, displayName, email, password }) {
+  async function handleSignup({ accessLevel, region, branch, workspaceName, displayName, email, password }) {
     setAuthBusy(true);
     setAuthError("");
     setAuthNotice("");
     let createdUser = null;
     try {
+      const normalizedAccess = accessLevel === "branch" ? "branch" : "regional";
+      const cleanedRegion = region.trim();
+      const cleanedBranch = normalizedAccess === "branch" ? branch.trim() : "";
+      if (!cleanedRegion) throw new Error("Choose your region.");
+      if (normalizedAccess === "branch" && cleanedBranch.length < 2) {
+        throw new Error("Enter the branch you are managing.");
+      }
       const normalizedEmail = email.trim().toLowerCase();
       const credential = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
       createdUser = credential.user;
@@ -3499,43 +4010,16 @@ export default function App() {
       const { db: firestore } = await import("./firestore.js");
       const uid = createdUser.uid;
       const now = serverTimestamp();
-      const batch = writeBatch(firestore);
-      batch.set(doc(firestore, "workspaces", uid), {
-        id: uid,
-        name: workspaceName.trim(),
-        region,
-        ownerUid: uid,
-        createdAt: now,
-        updatedAt: now,
-        createdBy: uid,
-      });
-      batch.set(doc(firestore, "users", uid), {
-        uid,
+      await setDoc(doc(firestore, "access_requests", uid), {
         displayName: displayName.trim(),
         email: normalizedEmail,
-        role: "super_admin",
-        workspaceId: uid,
-        workspaceName: workspaceName.trim(),
-        region,
-        status: "ACTIVE",
+        accessLevel: normalizedAccess,
+        region: cleanedRegion,
+        branch: cleanedBranch,
+        workspaceName: normalizedAccess === "regional" ? workspaceName.trim() : "",
+        status: "PENDING",
         createdAt: now,
-        updatedAt: now,
-        createdBy: uid,
       });
-      await batch.commit();
-
-      try {
-        await setDoc(doc(firestore, "church_settings", uid), {
-          departments: DEFAULT_CHURCH_SETTINGS.departments,
-          services: DEFAULT_CHURCH_SETTINGS.services,
-          financeCategories: DEFAULT_CHURCH_SETTINGS.financeCategories,
-          duesGroups: DEFAULT_CHURCH_SETTINGS.duesGroups,
-          updatedAt: serverTimestamp(),
-          updatedBy: uid,
-        });
-      } catch (settingsError) {
-        console.warn("[signup] Workspace created with built-in default settings.", settingsError);
-      }
     } catch (error) {
       if (createdUser) {
         try {
@@ -3641,6 +4125,17 @@ export default function App() {
       setFormError("Select a Sabbath school class for this member.");
       return;
     }
+    const resolvedBranch = isBranchAccess
+      ? (profile?.branch || "").trim()
+      : form.branch.trim();
+    if (!resolvedBranch) {
+      setFormError("Choose or enter the church branch for this member.");
+      return;
+    }
+    const branchRecord = branches.find((item) => normalizeName(item.name) === normalizeName(resolvedBranch));
+    const memberWorkspaceId = isNationalAccess
+      ? branchRecord?.workspaceId || member?.workspaceId || workspaceId || ""
+      : workspaceId;
     const duplicate = members.find((record) =>
       record.id !== member?.id &&
       record.firstName?.trim().toLocaleLowerCase() === form.firstName.trim().toLocaleLowerCase() &&
@@ -3659,7 +4154,7 @@ export default function App() {
         ? doc(db, "members", member.id)
         : doc(collection(db, "members"));
       const memberId = member?.memberId || `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
-      const memberData = withWorkspace(workspaceId, {
+      const memberData = withWorkspace(memberWorkspaceId, {
         memberId,
         firstName: form.firstName.trim(),
         middleName: form.middleName.trim(),
@@ -3680,7 +4175,7 @@ export default function App() {
         phone: form.phone.trim(),
         email: form.email.trim(),
         community: form.community.trim(),
-        branch: form.branch.trim(),
+        branch: resolvedBranch,
         department: form.department.trim(),
         specialGroup: form.specialGroup,
         position: form.position === "Other" ? form.otherPosition.trim() : form.position,
@@ -3741,7 +4236,7 @@ export default function App() {
         field === "children" ? value.length > 0 : Boolean(value),
       );
       if (member || hasPrivateContacts) {
-        batch.set(doc(db, "member_private_contacts", memberRef.id), withWorkspace(workspaceId, {
+        batch.set(doc(db, "member_private_contacts", memberRef.id), withWorkspace(memberWorkspaceId, {
           ...privateContacts,
           updatedAt: serverTimestamp(),
           updatedBy: user.uid,
@@ -3892,6 +4387,14 @@ export default function App() {
     setActivePage("Membership");
   }
 
+  function handleOpenBranchMembers(branchName) {
+    setSearch("");
+    setMemberFilters({ ...EMPTY_MEMBER_FILTERS, branch: branchName || "" });
+    setSelectedMemberId("");
+    setActivePage("Membership");
+    setSidebarOpen(false);
+  }
+
   function handleOpenMemberProfile(member) {
     setMemberNotice("");
     setDataError("");
@@ -3908,6 +4411,9 @@ export default function App() {
         displayName: account.displayName.trim(),
         email: account.email.trim(),
         role: account.role,
+        accessLevel: account.accessLevel,
+        region: account.region,
+        branch: account.branch,
       });
       try {
         await sendTeamPasswordReset(created.email);
@@ -3923,7 +4429,7 @@ export default function App() {
       const message = error.code === "functions/already-exists"
         ? "An account with this email address already exists."
         : error.code === "functions/permission-denied"
-          ? "Only a Super Administrator can create team accounts."
+          ? "Your access level cannot create this account. National administrators can create National or Regional accounts; Regional administrators can create Branch accounts in their region."
           : genericInternalError
             ? "The team-account service failed. Confirm createTeamUser is deployed in us-central1 and check its Cloud Function logs."
             : error.message;
@@ -3931,6 +4437,21 @@ export default function App() {
       return false;
     } finally {
       setTeamBusy(false);
+    }
+  }
+
+  async function handleApproveAccessRequest(requestId) {
+    setAccessRequestBusyUid(requestId);
+    setAccessRequestsError("");
+    setAccessRequestNotice("");
+    try {
+      const { approveAccessRequest } = await import("./team.js");
+      await approveAccessRequest(requestId);
+      setAccessRequestNotice("Access request approved. The new administrator can now sign in.");
+    } catch (error) {
+      setAccessRequestsError(`Could not approve this access request: ${error.message}`);
+    } finally {
+      setAccessRequestBusyUid("");
     }
   }
 
@@ -3987,8 +4508,14 @@ export default function App() {
       <main className="access-page">
         <div className="access-card">
           <div className="brand-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div>
-          <h1>Account access pending</h1>
-          <p>You are signed in, but an administrator has not assigned your system role yet. For the protection of member information, access is limited until your account is approved.</p>
+          <h1>{ownAccessRequest?.status === "PENDING" ? "Approval request submitted" : "Account access pending"}</h1>
+          <p>
+            {ownAccessRequest?.status === "PENDING"
+              ? ownAccessRequest.accessLevel === "regional"
+                ? `Your Regional access request for ${ownAccessRequest.region} is waiting for approval from a National Super Administrator.`
+              : `Your Branch access request for ${ownAccessRequest.branch}, ${ownAccessRequest.region} is waiting for approval from a Regional Super Administrator for your region.`
+              : "You are signed in, but an administrator has not assigned your system role yet. For the protection of member information, access is limited until your account is approved."}
+          </p>
           {dataError && <p className="form-error" role="alert">{dataError}</p>}
           <button className="button button-primary" onClick={handleSignOut}>Sign out</button>
         </div>
@@ -3997,8 +4524,16 @@ export default function App() {
   }
 
   const workspaceName = profile.workspaceName
-    || (profile.region ? `${profile.region} Region` : "Obuasi Church");
-  const workspaceLabel = profile.region ? `${profile.region} region workspace` : "Church office";
+    || (isNationalAccess
+      ? "KAMOG National Office"
+      : isBranchAccess
+        ? profile.branch || "My branch"
+        : profile.region ? `${profile.region} Region` : "KAMOG Church");
+  const workspaceLabel = isNationalAccess
+    ? "National network"
+    : isBranchAccess
+      ? `${profile.region || "Region"} · Branch access`
+      : profile.region ? `${profile.region} region workspace` : "Church office";
 
   return (
     <div className="app-shell">
@@ -4014,22 +4549,31 @@ export default function App() {
           <div><strong>{workspaceName}</strong><span>{workspaceLabel}</span></div>
           <ChevronDown size={16} />
         </div>
-        <span className="nav-heading">MAIN MENU</span>
+        <span className="nav-heading">OVERVIEW</span>
         <nav className="main-nav" aria-label="Main navigation">
           <button className={activePage === "Dashboard" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Dashboard"); setSidebarOpen(false); }}>
             <LayoutDashboard size={18} /><span>Dashboard</span>
           </button>
+          <span className="nav-heading nav-heading-spaced">CHURCH LIFE</span>
           <button className={activePage === "Membership" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Membership"); setSidebarOpen(false); }}>
             <Users size={18} /><span>Membership</span><span className="nav-count">{members.length}</span>
+          </button>
+          <button className={activePage === "Regions & branches" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Regions & branches"); setSidebarOpen(false); }}>
+            <Building2 size={18} /><span>{isNationalAccess ? "Regions & branches" : isBranchAccess ? "My branch" : "Region branches"}</span>
           </button>
           <button className={activePage === "Attendance" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Attendance"); setSidebarOpen(false); }}>
             <CalendarCheck2 size={18} /><span>Attendance</span>
           </button>
-          {["super_admin", "church_admin"].includes(profile.role) && (
+          {(isBranchAccess || ["super_admin", "church_admin"].includes(profile.role)) && (
             <button className={activePage === "Finance" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Finance"); setSidebarOpen(false); }}>
               <CircleDollarSign size={18} /><span>Finance</span>
             </button>
           )}
+          <span className="nav-heading nav-heading-spaced">STEWARDSHIP</span>
+          <button className={activePage === "Fundraising" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Fundraising"); setSidebarOpen(false); }}>
+            <HandCoins size={18} /><span>Fundraising</span>
+          </button>
+          <span className="nav-heading nav-heading-spaced">COMMUNICATION & INSIGHTS</span>
           <button className={activePage === "Visitors" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Visitors"); setSidebarOpen(false); }}>
             <Users size={18} /><span>Visitors</span>
           </button>
@@ -4042,17 +4586,18 @@ export default function App() {
           <button className={activePage === "Settings" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Settings"); setSidebarOpen(false); }}>
             <Settings size={18} /><span>Settings</span>
           </button>
-          {profile.role === "super_admin" && (
+          {!isBranchAccess && <span className="nav-heading nav-heading-spaced">ADMINISTRATION</span>}
+          {canManageUsers && (
             <button className={activePage === "Manage users" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Manage users"); setSidebarOpen(false); }}>
               <UserPlus size={18} /><span>Manage users</span>
             </button>
           )}
         </nav>
         <div className="sidebar-bottom">
-          <div className="help-card"><div className="help-card-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>Ask your church administrator</span></div></div>
+          <div className="help-card"><div className="help-card-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>{isBranchAccess ? "Ask your regional administrator" : "Ask your national administrator"}</span></div></div>
           <div className="user-card">
             <div className="user-avatar">{(profile.displayName || user.email || "U")[0].toUpperCase()}</div>
-            <div className="user-detail"><strong>{profile.displayName || user.email}</strong><span>{ROLE_LABELS[profile.role] || "Team member"}</span></div>
+            <div className="user-detail"><strong>{profile.displayName || user.email}</strong><span>{accessMeta.shortLabel} · {ROLE_LABELS[profile.role] || "Team member"}</span></div>
             <button className="icon-button signout-button" onClick={handleSignOut} title="Sign out" aria-label="Sign out"><LogOut size={17} /></button>
           </div>
         </div>
@@ -4061,7 +4606,7 @@ export default function App() {
       <main className="main-content">
         <header className="topbar">
           <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-slash">/</span><strong>{activePage}</strong></div>
+          <div className="breadcrumbs"><span>{accessMeta.shortLabel} access</span><span className="crumb-slash">/</span><strong>{activePage}</strong></div>
           <div className="topbar-right">
             <span className="secure-label"><ShieldCheck size={15} /> Secure workspace</span>
             <div className="topbar-divider" />
@@ -4072,9 +4617,45 @@ export default function App() {
 
         <div className="page-wrap">
           {dataError && <div className="notice-error" role="alert">{dataError}</div>}
-          {activePage === "Manage users" && profile.role === "super_admin" ? (
+          {activePage === "Fundraising" ? (
+            <FundraisingPage
+              db={db}
+              user={user}
+              profile={profile}
+              workspaceId={workspaceId}
+              members={membersWithActivityStatus}
+              membersLoading={membersLoading}
+              settings={churchSettings}
+              workspaces={workspaces}
+              workspacesError={workspacesError}
+              branches={branches}
+              branchesLoading={branchesLoading}
+              canManageFinances={canManageFinances}
+            />
+          ) : activePage === "Regions & branches" ? (
+            <BranchesPage
+              db={db}
+              user={user}
+              profile={profile}
+              workspaceId={workspaceId}
+              branches={branches}
+              members={membersWithActivityStatus}
+              workspaces={workspaces}
+              loading={branchesLoading || membersLoading}
+              error={branchesError || workspacesError}
+              onOpenBranchMembers={handleOpenBranchMembers}
+            />
+          ) : activePage === "Manage users" && canManageUsers ? (
             <TeamManagement
+              profile={profile}
+              branches={branches}
               members={teamMembers}
+              accessRequests={accessRequests}
+              accessRequestsLoading={accessRequestsLoading}
+              accessRequestsError={accessRequestsError}
+              accessRequestBusyUid={accessRequestBusyUid}
+              accessRequestNotice={accessRequestNotice}
+              onApproveAccessRequest={handleApproveAccessRequest}
               loading={teamLoading}
               currentUserId={user.uid}
               onCreate={handleCreateTeamMember}
@@ -4106,7 +4687,7 @@ export default function App() {
               financialRecords={financialRecords}
               visitorRecords={visitorRecords}
               loading={reportLoading}
-              canViewFinance={canManageFinances}
+              canViewFinance={canViewFinancialRecords}
             />
           ) : activePage === "Visitors" ? (
             <VisitorsPage db={db} user={user} profile={profile} workspaceId={workspaceId} settings={churchSettings} />
@@ -4118,9 +4699,13 @@ export default function App() {
             <>
               <section className="welcome-row">
                 <div>
-                  <span className="eyebrow"><Sparkles size={13} /> YOUR CHURCH COMMUNITY</span>
+                  <span className="eyebrow"><Sparkles size={13} /> {isNationalAccess ? "NATIONAL NETWORK OVERVIEW" : isBranchAccess ? "BRANCH COMMUNITY" : "REGIONAL CHURCH COMMUNITY"}</span>
                   <h1>Good day{profile.displayName ? `, ${profile.displayName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1>
-                  <p>Here’s what’s happening across your church community.</p>
+                  <p>{isNationalAccess
+                    ? "A national view of membership, ministry activity, and regional workspaces."
+                    : isBranchAccess
+                      ? `A focused view of membership and ministry activity in ${profile.branch || "your branch"}.`
+                      : `A regional view of membership, ministry activity, and branches in ${profile.region || "your region"}.`}</p>
                 </div>
                 {canEdit && <button className="button button-primary" onClick={handleOpenNewMemberForm}><Plus size={17} /> Add a member</button>}
               </section>
@@ -4140,31 +4725,47 @@ export default function App() {
                     <ArrowUpRight size={15} className="quick-action-arrow" />
                   </button>
                   <button
-                    className="quick-action-card quick-action-card-amber"
-                    onClick={() => setActivePage("Finance")}
-                    disabled={!canManageFinances}
-                    title={!canManageFinances ? "Finance access is limited to church administrators" : undefined}
-                  >
-                    <span className="quick-action-icon quick-action-amber"><CircleDollarSign size={18} /></span>
-                    <span><strong>Record Finance</strong><small>Welfare, dues, income or expense</small></span>
-                    <ArrowUpRight size={15} className="quick-action-arrow" />
-                  </button>
+                      className="quick-action-card quick-action-card-amber"
+                      onClick={() => setActivePage("Finance")}
+                      disabled={!canViewFinancialRecords}
+                      title={!canViewFinancialRecords ? "Finance access is limited to church administrators" : undefined}
+                    >
+                      <span className="quick-action-icon quick-action-amber"><CircleDollarSign size={18} /></span>
+                      <span><strong>Record Finance</strong><small>Welfare, dues, income or expense</small></span>
+                      <ArrowUpRight size={15} className="quick-action-arrow" />
+                    </button>
+                  <button
+                      className="quick-action-card quick-action-card-blue"
+                      onClick={() => { setFocusService((current) => current + 1); setActivePage("Attendance"); }}
+                      disabled={!canManageChurchRecords}
+                      title={!canManageChurchRecords ? "Your role cannot record attendance" : undefined}
+                    >
+                      <span className="quick-action-icon quick-action-blue"><CalendarCheck2 size={18} /></span>
+                      <span><strong>New Service</strong><small>Start an attendance record</small></span>
+                      <ArrowUpRight size={15} className="quick-action-arrow" />
+                    </button>
+                  <button
+                      className="quick-action-card quick-action-card-purple"
+                      onClick={() => setActivePage("SMS portal")}
+                    >
+                      <span className="quick-action-icon quick-action-purple"><MessageCircle size={18} /></span>
+                      <span><strong>Send SMS</strong><small>Open the SMS portal</small></span>
+                      <ArrowUpRight size={15} className="quick-action-arrow" />
+                    </button>
                   <button
                     className="quick-action-card quick-action-card-blue"
-                    onClick={() => { setFocusService((current) => current + 1); setActivePage("Attendance"); }}
-                    disabled={!canManageChurchRecords}
-                    title={!canManageChurchRecords ? "Your role cannot record attendance" : undefined}
+                    onClick={() => setActivePage("Regions & branches")}
                   >
-                    <span className="quick-action-icon quick-action-blue"><CalendarCheck2 size={18} /></span>
-                    <span><strong>New Service</strong><small>Start an attendance record</small></span>
+                    <span className="quick-action-icon quick-action-blue"><Building2 size={18} /></span>
+                    <span><strong>{isBranchAccess ? "My branch" : "Regions & branches"}</strong><small>{isBranchAccess ? "Open your branch workspace" : "Manage the branch network"}</small></span>
                     <ArrowUpRight size={15} className="quick-action-arrow" />
                   </button>
                   <button
-                    className="quick-action-card quick-action-card-purple"
-                    onClick={() => setActivePage("SMS portal")}
+                    className="quick-action-card quick-action-card-amber"
+                    onClick={() => setActivePage("Fundraising")}
                   >
-                    <span className="quick-action-icon quick-action-purple"><MessageCircle size={18} /></span>
-                    <span><strong>Send SMS</strong><small>Open the SMS portal</small></span>
+                    <span className="quick-action-icon quick-action-amber"><HandCoins size={18} /></span>
+                    <span><strong>Fundraising</strong><small>View group targets and contributions</small></span>
                     <ArrowUpRight size={15} className="quick-action-arrow" />
                   </button>
                 </div>
@@ -4173,29 +4774,29 @@ export default function App() {
                 <StatCard label="Total members" value={membersLoading ? "…" : members.length} note="Registered in your church" icon={Users} tone="green" />
                 <StatCard label="Total visitors" value={visitorsLoading ? "…" : visitorRecords.length} note="All recorded visitors" icon={Users} tone="blue" />
                 <StatCard
-                  label="Total income"
-                  value={canManageFinances ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalIncome)) : "Private"}
-                  note={canManageFinances ? "All recorded income" : "Finance access restricted"}
-                  icon={CircleDollarSign}
-                  tone="green"
-                />
+                    label="Total income"
+                    value={canViewFinancialRecords ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalIncome)) : "Private"}
+                    note={canViewFinancialRecords ? "Recorded in your access scope" : "Finance access restricted"}
+                    icon={CircleDollarSign}
+                    tone="green"
+                  />
                 <StatCard
-                  label="Total expenses"
-                  value={canManageFinances ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalExpenses)) : "Private"}
-                  note={canManageFinances ? "All recorded expenses" : "Finance access restricted"}
-                  icon={CircleDollarSign}
-                  tone="amber"
-                />
+                    label="Total expenses"
+                    value={canViewFinancialRecords ? (financialLoading ? "…" : formatGhs(dashboardAnalytics.totalExpenses)) : "Private"}
+                    note={canViewFinancialRecords ? "Recorded in your access scope" : "Finance access restricted"}
+                    icon={CircleDollarSign}
+                    tone="amber"
+                  />
               </section>
 
               <section className="overview-grid">
-                <FinancialOverviewChart
-                  data={dashboardAnalytics.financeByMonth}
-                  canView={canManageFinances}
-                  loading={financialLoading}
-                />
-                <AttendanceTrendChart data={dashboardAnalytics.attendanceByMonth} loading={attendanceLoading} />
-              </section>
+                  <FinancialOverviewChart
+                    data={dashboardAnalytics.financeByMonth}
+                    canView={canViewFinancialRecords}
+                    loading={financialLoading}
+                  />
+                  <AttendanceTrendChart data={dashboardAnalytics.attendanceByMonth} loading={attendanceLoading} />
+                </section>
 
               <section className="overview-grid dashboard-lower-grid">
                 <UpcomingBirthdaysPanel birthdays={dashboardAnalytics.birthdays} loading={membersLoading} />
@@ -4220,12 +4821,12 @@ export default function App() {
               </section>
 
               <AbsenteeMonitoring
-                members={membersWithActivityStatus}
-                attendanceEvents={attendanceEvents}
-                loading={membersLoading || attendanceLoading}
-                canExport={canEdit}
-                onViewMember={handleViewMember}
-              />
+                  members={membersWithActivityStatus}
+                  attendanceEvents={attendanceEvents}
+                  loading={membersLoading || attendanceLoading}
+                  canExport={canEdit}
+                  onViewMember={handleViewMember}
+                />
 
               <section className="panel register-panel">
                 <div className="panel-heading register-heading">
@@ -4235,7 +4836,7 @@ export default function App() {
                 <MemberTable
                   members={[...membersWithActivityStatus].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 5)}
                   duesGroups={churchSettings.duesGroups}
-                  loading={membersLoading || (canManageFinances && !activityRecordsReady)}
+                  loading={membersLoading || (canViewFinancialRecords && !activityRecordsReady)}
                   compact
                   canEdit={canEdit}
                   onOpenProfile={handleOpenMemberProfile}
@@ -4264,7 +4865,7 @@ export default function App() {
               <MembershipOverview
                 analytics={membershipAnalytics}
                 attendanceEvents={attendanceEvents}
-                loading={membersLoading || (canManageFinances && !activityRecordsReady)}
+                loading={membersLoading || (canViewFinancialRecords && !activityRecordsReady)}
                 onOpenProfile={handleOpenMemberProfile}
               />
               <section className="membership-stat-grid" aria-label="Member status totals">
@@ -4373,7 +4974,7 @@ export default function App() {
                 <MemberTable
                   members={filteredMembers}
                   duesGroups={churchSettings.duesGroups}
-                  loading={membersLoading || (canManageFinances && !activityRecordsReady)}
+                  loading={membersLoading || (canViewFinancialRecords && !activityRecordsReady)}
                   canEdit={canEdit}
                   onOpenProfile={handleOpenMemberProfile}
                   onAssignGroup={handleAssignGroup}
@@ -4401,6 +5002,8 @@ export default function App() {
           duesGroups={churchSettings.duesGroups}
           member={editingMember}
           privateContacts={editingPrivateContacts}
+          profile={profile}
+          branches={branches}
         />
       )}
       {selectedMember && ["Dashboard", "Membership"].includes(activePage) && (
@@ -4418,6 +5021,7 @@ export default function App() {
           financialTargetLoading={memberFinancialTargetLoading}
           savingFinancialTargets={savingFinancialTargets}
           canManageFinances={canManageFinances}
+          canViewFinancialHistory={canViewFinancialRecords}
           canEdit={canEdit}
           updating={updatingMemberId === selectedMember.id}
           error={dataError}
