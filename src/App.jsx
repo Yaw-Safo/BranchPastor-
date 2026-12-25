@@ -23,6 +23,8 @@ import {
   CircleHelp,
   CircleDollarSign,
   Cake,
+  Download,
+  Eye,
   FileText,
   CalendarDays,
   LayoutDashboard,
@@ -30,6 +32,8 @@ import {
   Menu,
   MessageCircle,
   Plus,
+  Phone,
+  Printer,
   Search,
   Settings,
   ShieldCheck,
@@ -37,6 +41,7 @@ import {
   TrendingUp,
   Users,
   UserPlus,
+  UserRoundX,
   Wrench,
   X,
 } from "lucide-react";
@@ -125,6 +130,78 @@ function getMemberGroup(member) {
 function getMemberSabbathClass(member) {
   if (SABBATH_SCHOOL_CLASSES.includes(member.sabbathClass)) return member.sabbathClass;
   return SABBATH_SCHOOL_CLASSES.includes(member.category) ? member.category : "";
+}
+
+function parseLocalDate(dateString) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateString || "");
+  if (!parts) return null;
+  const date = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  if (
+    date.getFullYear() !== Number(parts[1]) ||
+    date.getMonth() !== Number(parts[2]) - 1 ||
+    date.getDate() !== Number(parts[3])
+  ) return null;
+  return date;
+}
+
+function daysBetween(start, end) {
+  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+  return Math.max(0, Math.floor((endDay - startDay) / 86400000));
+}
+
+function getAbsenteeRows(members, attendanceEvents) {
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const pastEvents = attendanceEvents
+    .filter((event) => event.date <= todayKey && parseLocalDate(event.date))
+    .sort((left, right) => left.date.localeCompare(right.date));
+
+  return members.flatMap((member) => {
+    let lastAttendedDate = "";
+    let firstCurrentAbsenceDate = "";
+    let consecutiveAbsences = 0;
+
+    for (const event of pastEvents) {
+      const mark = event.memberMarks?.[member.id];
+      if (mark === "present" || mark === "excused") {
+        consecutiveAbsences = 0;
+        firstCurrentAbsenceDate = "";
+        if (mark === "present") lastAttendedDate = event.date;
+      } else if (mark === "absent") {
+        if (consecutiveAbsences === 0) firstCurrentAbsenceDate = event.date;
+        consecutiveAbsences += 1;
+      }
+    }
+
+    if (!consecutiveAbsences) return [];
+    const absenceStart = parseLocalDate(firstCurrentAbsenceDate);
+    if (!absenceStart) return [];
+
+    return [{
+      member,
+      lastAttendedDate,
+      consecutiveAbsences,
+      daysAbsent: daysBetween(absenceStart, today),
+    }];
+  }).sort((left, right) =>
+    right.daysAbsent - left.daysAbsent ||
+    right.consecutiveAbsences - left.consecutiveAbsences,
+  );
+}
+
+function absenteeRisk(daysAbsent) {
+  if (daysAbsent >= 90) return { label: "Critical", className: "risk-critical" };
+  if (daysAbsent >= 30) return { label: "High", className: "risk-high" };
+  if (daysAbsent >= 14) return { label: "Watch", className: "risk-watch" };
+  return { label: "Recent", className: "risk-recent" };
+}
+
+function formatServiceDate(dateString) {
+  const date = parseLocalDate(dateString);
+  return date
+    ? new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "short", year: "numeric" }).format(date)
+    : "Never";
 }
 
 function memberName(member) {
@@ -370,6 +447,129 @@ function UpcomingBirthdaysPanel({ birthdays }) {
         <div className="chart-empty birthday-empty">No member birthdays in the next 30 days.</div>
       )}
     </article>
+  );
+}
+
+function AbsenteeMonitoring({ members, attendanceEvents, loading, canExport, onViewMember }) {
+  const [search, setSearch] = useState("");
+  const absenteeRows = useMemo(
+    () => getAbsenteeRows(members, attendanceEvents),
+    [members, attendanceEvents],
+  );
+  const query = search.trim().toLocaleLowerCase();
+  const filteredRows = absenteeRows.filter(({ member }) =>
+    [
+      member.memberId,
+      memberName(member),
+      member.community,
+      member.phone,
+      getMemberGroup(member),
+    ].some((value) => String(value || "").toLocaleLowerCase().includes(query)),
+  );
+  const counts = {
+    twoWeeks: absenteeRows.filter((row) => row.daysAbsent >= 14 && row.daysAbsent < 30).length,
+    oneMonth: absenteeRows.filter((row) => row.daysAbsent >= 30 && row.daysAbsent < 90).length,
+    threeMonths: absenteeRows.filter((row) => row.daysAbsent >= 90).length,
+  };
+  const countValue = (count) => loading ? "…" : count;
+
+  function exportCsv() {
+    const quote = (value) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+    const lines = [
+      ["Member ID", "Member", "Group", "Contact", "Last attended", "Days absent", "Consecutive absences", "Risk"],
+      ...filteredRows.map(({ member, lastAttendedDate, daysAbsent, consecutiveAbsences }) => [
+        member.memberId,
+        memberName(member),
+        getMemberGroup(member),
+        member.phone,
+        lastAttendedDate ? formatServiceDate(lastAttendedDate) : "Never",
+        daysAbsent,
+        consecutiveAbsences,
+        absenteeRisk(daysAbsent).label,
+      ]),
+    ];
+    const csv = `\uFEFF${lines.map((line) => line.map(quote).join(",")).join("\r\n")}`;
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `church-absentee-monitoring-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
+
+  return (
+    <section className="panel absentee-panel">
+      <header className="absentee-heading">
+        <div className="absentee-title">
+          <div className="absentee-heading-icon"><UserRoundX size={19} /></div>
+          <div>
+            <h2>Absentee monitoring</h2>
+            <p>Consecutive unexcused service absences · risk tiers start at 14, 30, and 90 days.</p>
+          </div>
+        </div>
+        <div className="absentee-counts" aria-label="Absence duration counts">
+          <div><strong>{countValue(counts.twoWeeks)}</strong><span>2 WEEKS</span></div>
+          <div><strong>{countValue(counts.oneMonth)}</strong><span>1 MONTH</span></div>
+          <div><strong>{countValue(counts.threeMonths)}</strong><span>3 MONTHS +</span></div>
+        </div>
+      </header>
+      <div className="absentee-toolbar">
+        <div className="absentee-tools">
+          {canExport && (
+            <>
+              <button className="absentee-tool-button" onClick={exportCsv}><Download size={14} /> Export CSV</button>
+              <button className="absentee-tool-button" onClick={() => window.print()}><Printer size={14} /> Print / Save PDF</button>
+            </>
+          )}
+        </div>
+        <label className="absentee-search">
+          <span className="sr-only">Search absentee records</span>
+          <Search size={15} />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search members…" />
+        </label>
+      </div>
+      {loading ? (
+        <div className="table-state">Loading attendance and member records…</div>
+      ) : filteredRows.length ? (
+        <div className="table-scroll">
+          <table className="absentee-table">
+            <thead><tr><th>MEMBER</th><th>GROUP</th><th>CONTACT</th><th>LAST ATTENDED</th><th>DAYS ABSENT</th><th>MISSED SERVICES</th><th>RISK</th><th>ACTION</th></tr></thead>
+            <tbody>
+              {filteredRows.map(({ member, lastAttendedDate, daysAbsent, consecutiveAbsences }) => {
+                const risk = absenteeRisk(daysAbsent);
+                const phone = String(member.phone || "").replace(/[^\d+]/g, "");
+                return (
+                  <tr key={member.id}>
+                    <td><strong>{memberName(member) || "Unnamed member"}</strong><span>{member.memberId || "ID pending"}</span></td>
+                    <td>{getMemberGroup(member) || "Unassigned"}</td>
+                    <td>{member.phone || "Not provided"}</td>
+                    <td>{formatServiceDate(lastAttendedDate)}</td>
+                    <td><strong>{daysAbsent}</strong> days</td>
+                    <td>{consecutiveAbsences} {consecutiveAbsences === 1 ? "service" : "services"}</td>
+                    <td><span className={`absentee-risk ${risk.className}`}>{risk.label}</span></td>
+                    <td>
+                      <div className="absentee-row-actions">
+                        {phone && canExport && <a className="absentee-action" href={`tel:${phone}`} aria-label={`Call ${memberName(member)}`} title="Call member"><Phone size={15} /></a>}
+                        <button className="absentee-action" onClick={() => onViewMember(member)} aria-label={`View ${memberName(member)} in membership`} title="View member"><Eye size={15} /></button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="absentee-footer"><span>{filteredRows.length} {filteredRows.length === 1 ? "member" : "members"} with a current absence streak</span><span>Present or excused marks reset the streak.</span></div>
+        </div>
+      ) : (
+        <div className="absentee-empty">
+          <div className="absentee-empty-icon"><UserRoundX size={21} /></div>
+          <strong>{search ? "No matching absentee records" : "No current absence streaks"}</strong>
+          <p>{search ? "Try a different name, member ID, group, or phone number." : "Absence monitoring appears after service records include absent marks."}</p>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1135,6 +1335,14 @@ export default function App() {
     }
   }
 
+  function handleViewMember(member) {
+    setSearch(member.memberId || memberName(member));
+    setCategoryFilter("All categories");
+    setAgeFilter("all");
+    setGenderFilter("all");
+    setActivePage("Membership");
+  }
+
   async function handleCreateTeamMember(account) {
     setTeamBusy(true);
     setTeamError("");
@@ -1418,6 +1626,14 @@ export default function App() {
                   ) : <EmptyState title="No visitors recorded yet" detail="Visitor details will appear here after they are added." />}
                 </article>
               </section>
+
+              <AbsenteeMonitoring
+                members={members}
+                attendanceEvents={attendanceEvents}
+                loading={membersLoading || attendanceLoading}
+                canExport={canEdit}
+                onViewMember={handleViewMember}
+              />
 
               <section className="panel register-panel">
                 <div className="panel-heading register-heading">

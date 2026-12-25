@@ -399,6 +399,47 @@ h1, h2, p { margin-top: 0; }
 .birthday-member span { color: #999f99; font-size: 8px; margin-top: 4px; }
 .birthday-countdown { color: #a17c4f; font-size: 8px; white-space: nowrap; }
 .birthday-empty { min-height: 130px; }
+.absentee-panel { margin-bottom: 17px; overflow: hidden; }
+.absentee-heading { align-items: center; background: linear-gradient(110deg, #17263c, #263b54 72%, #244c55); color: #fff; display: flex; gap: 20px; justify-content: space-between; padding: 19px 21px; }
+.absentee-title { align-items: center; display: flex; gap: 11px; min-width: 0; }
+.absentee-heading-icon { align-items: center; background: #ef6d7d24; border: 1px solid #ffabb52b; border-radius: 11px; color: #ff9ba7; display: flex; flex: 0 0 39px; height: 39px; justify-content: center; width: 39px; }
+.absentee-title h2 { color: #f8fbff; font: 800 14px Manrope; margin: 0; }
+.absentee-title p { color: #b6c5d8; font-size: 9px; margin: 5px 0 0; }
+.absentee-counts { display: grid; flex: 0 0 auto; gap: 7px; grid-template-columns: repeat(3, minmax(65px, 1fr)); }
+.absentee-counts > div { align-items: center; background: #ffffff10; border: 1px solid #ffffff17; border-radius: 9px; display: flex; flex-direction: column; min-height: 54px; justify-content: center; padding: 6px 8px; }
+.absentee-counts strong { color: #ffd76f; font: 800 17px Manrope; line-height: 1; }
+.absentee-counts > div:nth-child(2) strong { color: #ffad71; }
+.absentee-counts > div:nth-child(3) strong { color: #ff8692; }
+.absentee-counts span { color: #c4d0df; font-size: 7px; font-weight: 800; letter-spacing: .4px; margin-top: 5px; white-space: nowrap; }
+.absentee-toolbar { align-items: center; background: #fbfcfe; border-bottom: 1px solid #e9eef4; display: flex; gap: 12px; justify-content: space-between; padding: 12px 16px; }
+.absentee-tools { display: flex; flex-wrap: wrap; gap: 7px; }
+.absentee-tool-button { align-items: center; background: #fff; border: 1px solid #dfe6ef; border-radius: 8px; color: #50627a; display: inline-flex; font-size: 9px; font-weight: 700; gap: 6px; min-height: 33px; padding: 0 10px; }
+.absentee-tool-button:hover { background: #f1f8f4; border-color: #b9d9c5; color: #267b56; }
+.absentee-search { align-items: center; background: #fff; border: 1px solid #dfe6ef; border-radius: 8px; color: #8795a8; display: flex; gap: 7px; max-width: 270px; min-width: 180px; padding: 0 9px; }
+.absentee-search:focus-within { border-color: #69ae8d; box-shadow: 0 0 0 3px #53a77c20; }
+.absentee-search input { background: transparent; border: 0; color: #344861; font-size: 10px; height: 33px; outline: 0; width: 100%; }
+.absentee-search input::placeholder { color: #a0acbb; }
+.absentee-table { border-collapse: collapse; min-width: 980px; text-align: left; width: 100%; }
+.absentee-table thead { background: linear-gradient(90deg, #fff3f2, #f7f5ff); }
+.absentee-table th { color: #78869b; font-size: 8px; font-weight: 800; letter-spacing: .6px; padding: 11px 13px; white-space: nowrap; }
+.absentee-table td { border-top: 1px solid #edf1f6; color: #52647a; font-size: 9px; padding: 11px 13px; white-space: nowrap; }
+.absentee-table tbody tr:hover td { background: #fbfcff; }
+.absentee-table td:first-child strong, .absentee-table td:first-child span { display: block; }
+.absentee-table td:first-child strong { color: #33475f; font-size: 10px; }
+.absentee-table td:first-child span { color: #8b98aa; font-size: 8px; margin-top: 4px; }
+.absentee-risk { border-radius: 20px; display: inline-flex; font-size: 8px; font-weight: 800; padding: 5px 9px; }
+.risk-recent { background: #eef3ff; color: #5d70b2; }
+.risk-watch { background: #fff5db; color: #9d721e; }
+.risk-high { background: #fff0e4; color: #b9682d; }
+.risk-critical { background: #ffebed; color: #bd4555; }
+.absentee-row-actions { align-items: center; display: flex; gap: 6px; }
+.absentee-action { align-items: center; background: #f0f6f4; border: 1px solid #e3eee8; border-radius: 7px; color: #32815e; display: inline-flex; height: 30px; justify-content: center; text-decoration: none; width: 30px; }
+.absentee-action:hover { background: #e1f4e9; border-color: #c6e5d1; }
+.absentee-footer { align-items: center; background: #fbfcfe; border-top: 1px solid #edf1f6; color: #8190a4; display: flex; font-size: 8px; justify-content: space-between; padding: 10px 14px; }
+.absentee-empty { align-items: center; display: flex; flex-direction: column; padding: 30px 18px; text-align: center; }
+.absentee-empty-icon { align-items: center; background: #fff0f1; border-radius: 50%; color: #ce6472; display: flex; height: 42px; justify-content: center; margin-bottom: 10px; width: 42px; }
+.absentee-empty strong { color: #40536d; font: 700 11px Manrope; }
+.absentee-empty p { color: #8795a8; font-size: 9px; line-height: 1.55; margin: 5px 0 0; }
 .visitor-row { align-items: center; display: flex; gap: 10px; }
 .visitor-notice { margin-bottom: 14px; }
 .visitor-consent { margin-top: 0; }
@@ -509,6 +550,11 @@ h1, h2, p { margin-top: 0; }
   .stat-value { font-size: 24px; margin-top: 10px; }
   .overview-grid { grid-template-columns: 1fr; }
   .distribution-panel, .schools-panel { min-height: 0; }
+  .absentee-heading { align-items: stretch; flex-direction: column; gap: 14px; padding: 16px; }
+  .absentee-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .absentee-toolbar { align-items: stretch; flex-direction: column; }
+  .absentee-search { max-width: none; }
+  .absentee-footer { align-items: flex-start; flex-direction: column; gap: 5px; }
   .gender-content { gap: 22px; justify-content: space-around; }
   .gender-donut { height: 101px; width: 101px; }
   .gender-donut::before { height: 73px; width: 73px; }
@@ -550,4 +596,17 @@ h1, h2, p { margin-top: 0; }
   .form-grid.three .field:first-child:nth-last-child(3) ~ .field:last-child { grid-column: auto; }
   .gender-content { gap: 10px; }
   .gender-legend { min-width: 130px; }
+}
+
+@media print {
+  body * { visibility: hidden !important; }
+  .absentee-panel, .absentee-panel * { visibility: visible !important; }
+  .absentee-panel { border: 0; box-shadow: none; left: 0; margin: 0; position: absolute; top: 0; width: 100%; }
+  .absentee-heading { background: #fff; border-bottom: 2px solid #33475f; color: #1d2939; padding: 0 0 12px; }
+  .absentee-heading-icon, .absentee-counts, .absentee-toolbar, .absentee-row-actions { display: none; }
+  .absentee-title h2, .absentee-title p { color: #1d2939; }
+  .absentee-panel .table-scroll { overflow: visible; }
+  .absentee-table { min-width: 0; }
+  .absentee-table th, .absentee-table td { border: 1px solid #d7dde5; color: #1d2939; padding: 7px; white-space: normal; }
+  .absentee-footer { color: #52647a; }
 }

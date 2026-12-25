@@ -2,7 +2,7 @@
 
 BranchPastor is a Firebase-backed church management app for membership, attendance, finance, visitor follow-up, and church operations. Its navigation includes Dashboard, Membership, Attendance, Finance, Visitors, SMS portal, Reports, Settings, and Manage users (Super Administrator only).
 
-The Dashboard provides live totals for members, visitor records, income, and expenses; six-month financial and attendance charts; upcoming birthdays; and quick actions for **Add Member**, **Record Finance**, **New Service**, and **Send SMS**. New Service opens the attendance form. Send SMS opens the SMS portal; sending remains unavailable until an SMS provider is configured.
+The Dashboard provides live totals for members, visitor records, income, and expenses; six-month financial and attendance charts; upcoming birthdays; absentee monitoring; and quick actions for **Add Member**, **Record Finance**, **New Service**, and **Send SMS**. Absentee monitoring uses explicit attendance marks, counts consecutive unexcused absences, and groups risk at 14, 30, and 90 days. Authorized member managers can export CSV or print/save the report as PDF. New Service opens the attendance form. Send SMS opens the SMS portal; sending remains unavailable until an SMS provider is configured.
 
 ## Run locally
 
