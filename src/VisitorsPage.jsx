@@ -7,6 +7,7 @@ import {
   setDoc,
 } from "firebase/firestore";
 import { MapPin, Plus, Users } from "lucide-react";
+import { CHURCH_SERVICES } from "./churchOptions.js";
 
 const WRITER_ROLES = new Set([
   "super_admin",
@@ -41,7 +42,7 @@ export default function VisitorsPage({ db, user, profile }) {
     phone: "",
     community: "",
     visitDate: todayString(),
-    service: "Sunday service",
+    service: "",
     followUp: "",
     consentToContact: false,
   });
@@ -98,7 +99,7 @@ export default function VisitorsPage({ db, user, profile }) {
         phone: "",
         community: "",
         visitDate: todayString(),
-        service: "Sunday service",
+        service: "",
         followUp: "",
         consentToContact: false,
       });
@@ -143,8 +144,11 @@ export default function VisitorsPage({ db, user, profile }) {
                 <Field label="Visit date" required>
                   <input type="date" value={form.visitDate} onChange={(e) => setForm((old) => ({ ...old, visitDate: e.target.value }))} required />
                 </Field>
-                <Field label="Service or event">
-                  <input value={form.service} maxLength={100} onChange={(e) => setForm((old) => ({ ...old, service: e.target.value }))} />
+                <Field label="Service or event" required>
+                  <select value={form.service} onChange={(e) => setForm((old) => ({ ...old, service: e.target.value }))} required>
+                    <option value="">Select a service</option>
+                    {CHURCH_SERVICES.map((service) => <option key={service}>{service}</option>)}
+                  </select>
                 </Field>
               </div>
               <div className="form-grid two">

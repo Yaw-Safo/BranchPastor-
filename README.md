@@ -43,13 +43,13 @@ Member groups are assigned from date of birth: ages 4–16 are **Sabbath school*
 
 The registration form also collects position, educational level, marital status, employment, occupation, and church status. The Program field appears only when an educational level other than `None` is selected. The Membership page shows live totals for students, workers, and apprentices. Member registration collects these statuses (members may select more than one), and authorized staff can update them from the register. Registration requires a date of birth. The register can be filtered by church group, children aged 1–17, youth aged 18–30, and men or women; filters can be combined.
 
-The **Attendance** page records dated services and events, with each member marked present, absent, or excused.
+The **Attendance** page records dated services selected from Sunday, Tuesday, Wednesday, Thursday, and Saturday services, with each member marked present, absent, or excused. Visitor registration uses the same service list.
 
 The **Finance** page records welfare contributions/support, dues payments, other income, and expenses in GHS. Only Super Administrators and Church Administrators can read or record financial transactions. Entries are append-only in the app.
 
 The **Visitors** page records visit date, service, community, and follow-up notes. A phone number can only be saved when the visitor has agreed to be contacted.
 
-The **Reports** page shows member attendance percentages. Dashboard charts summarize monthly finances and member attendance for the last six months. Income and expense cards show all recorded transactions; birthday reminders show members whose birthdays fall within the next 30 days. Attendance and visitor records are viewable to authorized member readers and writable by administrators, Membership Coordinators, and Data Entry Officers. Firestore rules enforce these role restrictions; deploy the rules before using the modules.
+The **Reports** page shows member attendance percentages. Dashboard charts summarize monthly finances and member attendance for the last six months. Income and expense cards show all recorded transactions; birthday reminders show every member whose birthday falls within the next 30 days. Attendance and visitor records are viewable to authorized member readers and writable by administrators, Membership Coordinators, and Data Entry Officers. Firestore rules enforce these role restrictions; deploy the rules before using the modules.
 
 The SMS portal does not send messages until an SMS provider and recipient-consent workflow are configured. Settings are not configurable yet.
 

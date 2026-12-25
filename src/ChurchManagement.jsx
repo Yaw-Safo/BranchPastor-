@@ -14,6 +14,7 @@ import {
   Plus,
   TrendingUp,
 } from "lucide-react";
+import { CHURCH_SERVICES } from "./churchOptions.js";
 
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
 const WRITE_ROLES = new Set([
@@ -294,7 +295,10 @@ export default function ChurchManagement({
               <form className="management-form" onSubmit={saveAttendance}>
                 <div className="form-grid two">
                   <Field label="Service or event" required>
-                    <input ref={serviceNameInput} value={eventName} onChange={(e) => setEventName(e.target.value)} maxLength={100} placeholder="e.g. Sunday service" required />
+                    <select ref={serviceNameInput} value={eventName} onChange={(e) => setEventName(e.target.value)} required>
+                      <option value="">Select a service</option>
+                      {CHURCH_SERVICES.map((service) => <option key={service}>{service}</option>)}
+                    </select>
                   </Field>
                   <Field label="Date" required>
                     <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} required />

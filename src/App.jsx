@@ -421,14 +421,16 @@ function AttendanceTrendChart({ data, loading }) {
   );
 }
 
-function UpcomingBirthdaysPanel({ birthdays }) {
+function UpcomingBirthdaysPanel({ birthdays, loading }) {
   return (
     <article className="panel birthday-panel">
       <div className="panel-heading">
         <div><h2>Upcoming members’ birthdays</h2><p>Coming up in the next 30 days</p></div>
         <Cake size={17} className="chart-heading-icon" />
       </div>
-      {birthdays.length ? (
+      {loading ? (
+        <div className="table-state">Loading member birthdays…</div>
+      ) : birthdays.length ? (
         <div className="birthday-list">
           {birthdays.map(({ member, birthday }) => (
             <div className="birthday-row" key={member.id}>
@@ -1195,8 +1197,7 @@ export default function App() {
     const birthdays = members
       .map((member) => ({ member, birthday: getNextBirthday(member) }))
       .filter(({ birthday }) => birthday && birthday.daysUntil <= 30)
-      .sort((left, right) => left.birthday.daysUntil - right.birthday.daysUntil)
-      .slice(0, 6);
+      .sort((left, right) => left.birthday.daysUntil - right.birthday.daysUntil);
     return {
       totalIncome,
       totalExpenses,
@@ -1606,7 +1607,7 @@ export default function App() {
               </section>
 
               <section className="overview-grid dashboard-lower-grid">
-                <UpcomingBirthdaysPanel birthdays={dashboardAnalytics.birthdays} />
+                <UpcomingBirthdaysPanel birthdays={dashboardAnalytics.birthdays} loading={membersLoading} />
                 <article className="panel schools-panel">
                   <div className="panel-heading">
                     <div><h2>Recent visitors</h2><p>People who have joined a service</p></div>
