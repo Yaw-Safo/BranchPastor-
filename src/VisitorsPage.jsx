@@ -3,11 +3,14 @@ import {
   collection,
   doc,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
+  updateDoc,
+  where,
 } from "firebase/firestore";
-import { MapPin, Plus, Users } from "lucide-react";
-import { CHURCH_SERVICES } from "./churchOptions.js";
+import { CalendarDays, MapPin, Plus, Search, Users } from "lucide-react";
+import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
 
 const WRITER_ROLES = new Set([
   "super_admin",
@@ -15,6 +18,8 @@ const WRITER_ROLES = new Set([
   "education_coordinator",
   "data_entry_officer",
 ]);
+const VISITOR_STATUSES = ["New", "In progress", "Converted", "Lost"];
+const INTERACTION_TYPES = ["Phone call", "Visit", "SMS", "Other"];
 
 function todayString() {
   const today = new Date();
@@ -30,10 +35,22 @@ function Field({ label, children, required = false }) {
   );
 }
 
-export default function VisitorsPage({ db, user, profile }) {
+export default function VisitorsPage({ db, user, profile, settings = DEFAULT_CHURCH_SETTINGS }) {
   const [visitors, setVisitors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [visitorSearch, setVisitorSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("All statuses");
+  const [selectedVisitorId, setSelectedVisitorId] = useState("");
+  const [interactions, setInteractions] = useState([]);
+  const [interactionsLoading, setInteractionsLoading] = useState(false);
+  const [interactionSaving, setInteractionSaving] = useState(false);
+  const [interactionError, setInteractionError] = useState("");
+  const [interactionForm, setInteractionForm] = useState({
+    date: todayString(),
+    type: "Phone call",
+    summary: "",
+  });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [form, setForm] = useState({
@@ -47,9 +64,30 @@ export default function VisitorsPage({ db, user, profile }) {
     consentToContact: false,
   });
   const canWrite = WRITER_ROLES.has(profile?.role);
-  const sortedVisitors = useMemo(
-    () => [...visitors].sort((a, b) => (b.visitDate || "").localeCompare(a.visitDate || "")),
-    [visitors],
+  const filteredVisitors = useMemo(() => {
+    const search = visitorSearch.trim().toLowerCase();
+    return [...visitors]
+      .filter((visitor) => {
+        const status = visitor.status || "New";
+        const matchesStatus = statusFilter === "All statuses" || status === statusFilter;
+        const matchesSearch = !search || [
+          visitor.firstName,
+          visitor.surname,
+          visitor.community,
+          visitor.service,
+        ].some((value) => String(value || "").toLowerCase().includes(search));
+        return matchesStatus && matchesSearch;
+      })
+      .sort((a, b) => (b.visitDate || "").localeCompare(a.visitDate || ""));
+  }, [visitors, visitorSearch, statusFilter]);
+  const selectedVisitor = visitors.find((visitor) => visitor.id === selectedVisitorId);
+  const statusCounts = VISITOR_STATUSES.reduce((counts, status) => {
+    counts[status] = visitors.filter((visitor) => (visitor.status || "New") === status).length;
+    return counts;
+  }, {});
+  const sortedInteractions = useMemo(
+    () => [...interactions].sort((a, b) => (b.date || "").localeCompare(a.date || "")),
+    [interactions],
   );
 
   useEffect(() => {
@@ -71,6 +109,28 @@ export default function VisitorsPage({ db, user, profile }) {
     );
   }, [db, user]);
 
+  useEffect(() => {
+    if (!db || !selectedVisitorId || !canWrite) {
+      setInteractions([]);
+      setInteractionsLoading(false);
+      return undefined;
+    }
+    setInteractionsLoading(true);
+    setInteractions([]);
+    setInteractionError("");
+    return onSnapshot(
+      query(collection(db, "visitor_interactions"), where("visitorId", "==", selectedVisitorId)),
+      (snapshot) => {
+        setInteractions(snapshot.docs.map((record) => ({ id: record.id, ...record.data() })));
+        setInteractionsLoading(false);
+      },
+      (snapshotError) => {
+        setInteractionError(`Could not load follow-up history: ${snapshotError.message}`);
+        setInteractionsLoading(false);
+      },
+    );
+  }, [db, selectedVisitorId, canWrite]);
+
   async function submit(event) {
     event.preventDefault();
     if (form.phone.trim() && !form.consentToContact) {
@@ -90,6 +150,7 @@ export default function VisitorsPage({ db, user, profile }) {
         service: form.service.trim(),
         followUp: form.followUp.trim(),
         consentToContact: form.consentToContact,
+        status: "New",
         createdAt: serverTimestamp(),
         createdBy: user.uid,
       });
@@ -111,6 +172,48 @@ export default function VisitorsPage({ db, user, profile }) {
     }
   }
 
+  async function updateStatus(visitorId, status) {
+    setError("");
+    setNotice("");
+    try {
+      await updateDoc(doc(db, "visitors", visitorId), { status });
+      setNotice("Visitor status updated.");
+    } catch (updateError) {
+      setError(`Could not update visitor status: ${updateError.message}`);
+    }
+  }
+
+  async function submitInteraction(event) {
+    event.preventDefault();
+    if (!selectedVisitor || !interactionForm.summary.trim()) {
+      setInteractionError("Add a brief note about the follow-up.");
+      return;
+    }
+    if (["Phone call", "SMS"].includes(interactionForm.type) && !selectedVisitor.consentToContact) {
+      setInteractionError("The visitor has not consented to phone or SMS follow-up.");
+      return;
+    }
+    setInteractionSaving(true);
+    setInteractionError("");
+    setNotice("");
+    try {
+      await setDoc(doc(collection(db, "visitor_interactions")), {
+        visitorId: selectedVisitor.id,
+        date: interactionForm.date,
+        type: interactionForm.type,
+        summary: interactionForm.summary.trim(),
+        createdAt: serverTimestamp(),
+        createdBy: user.uid,
+      });
+      setInteractionForm({ date: todayString(), type: "Phone call", summary: "" });
+      setNotice("Follow-up interaction recorded.");
+    } catch (saveError) {
+      setInteractionError(`Could not save follow-up: ${saveError.message}`);
+    } finally {
+      setInteractionSaving(false);
+    }
+  }
+
   return (
     <>
       <section className="welcome-row members-welcome">
@@ -122,6 +225,20 @@ export default function VisitorsPage({ db, user, profile }) {
       </section>
       {error && <div className="notice-error" role="alert">{error}</div>}
       {notice && <div className="team-success visitor-notice" role="status">{notice}</div>}
+      <section className="visitor-pipeline" aria-label="Visitor follow-up pipeline">
+        {VISITOR_STATUSES.map((status) => (
+          <button
+            key={status}
+            className={`visitor-pipeline-card visitor-pipeline-${status.toLowerCase().replace(/\s+/g, "-")}${statusFilter === status ? " visitor-pipeline-selected" : ""}`}
+            onClick={() => setStatusFilter(statusFilter === status ? "All statuses" : status)}
+            aria-pressed={statusFilter === status}
+          >
+            <strong>{loading ? "…" : statusCounts[status]}</strong>
+            <span>{status === "Converted" ? "Joined the church" : status === "In progress" ? "Follow-up in progress" : status === "Lost" ? "No longer following up" : "Awaiting first follow-up"}</span>
+            <small>{status}</small>
+          </button>
+        ))}
+      </section>
       <div className="management-grid visitor-grid">
         <section className="panel management-form-panel">
           <div className="panel-heading management-heading">
@@ -147,7 +264,7 @@ export default function VisitorsPage({ db, user, profile }) {
                 <Field label="Service or event" required>
                   <select value={form.service} onChange={(e) => setForm((old) => ({ ...old, service: e.target.value }))} required>
                     <option value="">Select a service</option>
-                    {CHURCH_SERVICES.map((service) => <option key={service}>{service}</option>)}
+                    {settings.services.map((service) => <option key={service}>{service}</option>)}
                   </select>
                 </Field>
               </div>
@@ -180,23 +297,92 @@ export default function VisitorsPage({ db, user, profile }) {
           <div className="panel-heading management-heading">
             <div className="management-title-wrap">
               <div className="management-heading-icon"><MapPin size={17} /></div>
-              <div><h2>Visitor register</h2><p>{visitors.length} recorded {visitors.length === 1 ? "visit" : "visits"}</p></div>
+              <div><h2>Visitor follow-up</h2><p>{visitors.length} recorded {visitors.length === 1 ? "visitor" : "visitors"}</p></div>
             </div>
           </div>
+          <div className="visitor-list-filters">
+            <label className="visitor-search">
+              <Search size={14} />
+              <input value={visitorSearch} onChange={(event) => setVisitorSearch(event.target.value)} placeholder="Search visitors" aria-label="Search visitors" />
+            </label>
+            <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter visitors by status">
+              <option>All statuses</option>
+              {VISITOR_STATUSES.map((status) => <option key={status}>{status}</option>)}
+            </select>
+          </div>
           {loading ? <div className="table-state">Loading visitor records…</div> :
-            sortedVisitors.length ? (
+            filteredVisitors.length ? (
               <div className="history-list">
-                {sortedVisitors.slice(0, 30).map((visitor) => (
-                  <article className="history-row" key={visitor.id}>
-                    <div className="history-icon attendance-icon"><Users size={16} /></div>
-                    <div className="history-details">
-                      <strong>{[visitor.firstName, visitor.surname].filter(Boolean).join(" ")}</strong>
-                      <span>{visitor.visitDate}{visitor.service ? ` · ${visitor.service}` : ""}{visitor.community ? ` · ${visitor.community}` : ""}</span>
-                    </div>
-                  </article>
-                ))}
+                {filteredVisitors.map((visitor) => {
+                  const status = visitor.status || "New";
+                  const isSelected = selectedVisitorId === visitor.id;
+                  return (
+                    <article className={`visitor-record${isSelected ? " visitor-record-selected" : ""}`} key={visitor.id}>
+                      <div className="history-row visitor-history-row">
+                        <div className="history-icon attendance-icon"><Users size={16} /></div>
+                        <div className="history-details">
+                          <strong>{[visitor.firstName, visitor.surname].filter(Boolean).join(" ")}</strong>
+                          <span>{visitor.visitDate}{visitor.service ? ` · ${visitor.service}` : ""}{visitor.community ? ` · ${visitor.community}` : ""}</span>
+                        </div>
+                        {canWrite ? (
+                          <div className="visitor-row-actions">
+                            <select value={status} aria-label={`Status for ${visitor.firstName}`} onChange={(event) => updateStatus(visitor.id, event.target.value)}>
+                              {VISITOR_STATUSES.map((option) => <option key={option}>{option}</option>)}
+                            </select>
+                            <button className="visitor-follow-up-toggle" onClick={() => {
+                              setSelectedVisitorId(isSelected ? "" : visitor.id);
+                              if (!isSelected) {
+                                setInteractionForm({
+                                  date: todayString(),
+                                  type: visitor.consentToContact ? "Phone call" : "Visit",
+                                  summary: "",
+                                });
+                              }
+                              setInteractionError("");
+                            }}>
+                              {isSelected ? "Close" : "Follow-up"}
+                            </button>
+                          </div>
+                        ) : <span className={`visitor-status visitor-status-${status.toLowerCase().replace(/\s+/g, "-")}`}>{status}</span>}
+                      </div>
+                      {isSelected && canWrite && (
+                        <div className="visitor-interaction-panel">
+                          <h3>Follow-up history</h3>
+                          <form className="visitor-interaction-form" onSubmit={submitInteraction}>
+                            <Field label="Date" required>
+                              <input type="date" value={interactionForm.date} onChange={(event) => setInteractionForm((old) => ({ ...old, date: event.target.value }))} required />
+                            </Field>
+                            <Field label="Contact type" required>
+                              <select value={interactionForm.type} onChange={(event) => setInteractionForm((old) => ({ ...old, type: event.target.value }))}>
+                                {INTERACTION_TYPES.map((type) => <option key={type}>{type}</option>)}
+                              </select>
+                            </Field>
+                            <Field label="Summary" required>
+                              <textarea value={interactionForm.summary} maxLength={500} rows={2} placeholder="Outcome or next step" onChange={(event) => setInteractionForm((old) => ({ ...old, summary: event.target.value }))} required />
+                            </Field>
+                            {interactionError && <div className="notice-error" role="alert">{interactionError}</div>}
+                            <button className="button button-primary" disabled={interactionSaving}>
+                              <Plus size={14} /> {interactionSaving ? "Saving…" : "Record follow-up"}
+                            </button>
+                          </form>
+                          {interactionsLoading ? <div className="table-state">Loading follow-up history…</div> :
+                            sortedInteractions.length ? (
+                              <div className="visitor-interaction-history">
+                                {sortedInteractions.map((interaction) => (
+                                  <div className="visitor-interaction-entry" key={interaction.id}>
+                                    <span><CalendarDays size={12} /> {interaction.date} · {interaction.type}</span>
+                                    <p>{interaction.summary}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : <p className="visitor-no-interactions">No follow-up interactions recorded yet.</p>}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
-            ) : <div className="management-empty">No visitors have been recorded yet.</div>}
+            ) : <div className="management-empty">{visitors.length ? "No visitors match these filters." : "No visitors have been recorded yet."}</div>}
         </section>
       </div>
     </>

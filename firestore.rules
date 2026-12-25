@@ -48,6 +48,13 @@ service cloud.firestore {
       ];
     }
 
+    function canManageChurchSettings() {
+      return signedIn() && myRole() in [
+        'super_admin',
+        'church_admin'
+      ];
+    }
+
     function validMember() {
       let data = request.resource.data;
       return data.keys().hasAll([
@@ -288,6 +295,7 @@ service cloud.firestore {
           'service',
           'followUp',
           'consentToContact',
+          'status',
           'createdAt',
           'createdBy'
         ])
@@ -300,6 +308,7 @@ service cloud.firestore {
           'service',
           'followUp',
           'consentToContact',
+          'status',
           'createdAt',
           'createdBy'
         ])
@@ -321,6 +330,58 @@ service cloud.firestore {
         && request.resource.data.followUp is string
         && request.resource.data.followUp.size() <= 300
         && request.resource.data.consentToContact is bool
+        && request.resource.data.status in [
+          'New',
+          'In progress',
+          'Converted',
+          'Lost'
+        ]
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if canManageChurchRecords()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in [
+          'New',
+          'In progress',
+          'Converted',
+          'Lost'
+        ];
+      allow delete: if false;
+    }
+
+    match /visitor_interactions/{interactionId} {
+      allow read: if canManageChurchRecords();
+      allow create: if canManageChurchRecords()
+        && request.resource.data.keys().hasAll([
+          'visitorId',
+          'date',
+          'type',
+          'summary',
+          'createdAt',
+          'createdBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'visitorId',
+          'date',
+          'type',
+          'summary',
+          'createdAt',
+          'createdBy'
+        ])
+        && request.resource.data.visitorId is string
+        && request.resource.data.visitorId.size() > 0
+        && exists(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId))
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.type in [
+          'Phone call',
+          'Visit',
+          'SMS',
+          'Other'
+        ]
+        && request.resource.data.summary is string
+        && request.resource.data.summary.size() > 0
+        && request.resource.data.summary.size() <= 500
         && request.resource.data.createdAt is timestamp
         && request.resource.data.createdBy == request.auth.uid;
       allow update, delete: if false;
@@ -334,6 +395,9 @@ service cloud.firestore {
           'amountPesewas',
           'date',
           'description',
+          'category',
+          'categoryId',
+          'paymentMethod',
           'memberId',
           'memberName',
           'recordedBy',
@@ -344,6 +408,9 @@ service cloud.firestore {
           'amountPesewas',
           'date',
           'description',
+          'category',
+          'categoryId',
+          'paymentMethod',
           'memberId',
           'memberName',
           'recordedBy',
@@ -365,9 +432,52 @@ service cloud.firestore {
         && request.resource.data.description is string
         && request.resource.data.description.size() > 0
         && request.resource.data.description.size() <= 240
+        && request.resource.data.category is string
+        && request.resource.data.category.size() > 0
+        && request.resource.data.category.size() <= 80
+        && request.resource.data.categoryId is string
+        && request.resource.data.categoryId.size() > 0
+        && request.resource.data.categoryId.size() <= 100
+        && request.resource.data.paymentMethod in [
+          'Cash',
+          'Mobile money',
+          'Bank transfer',
+          'Other'
+        ]
         && request.resource.data.recordedBy == request.auth.uid
         && request.resource.data.createdAt is timestamp;
       allow update, delete: if false;
+    }
+
+    match /church_settings/{settingsId} {
+      allow read: if canReadMembers();
+      allow create, update: if settingsId == 'main'
+        && canManageChurchSettings()
+        && request.resource.data.keys().hasAll([
+          'departments',
+          'services',
+          'financeCategories',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'departments',
+          'services',
+          'financeCategories',
+          'updatedAt',
+          'updatedBy'
+        ])
+        && request.resource.data.departments is list
+        && request.resource.data.departments.size() <= 50
+        && request.resource.data.services is list
+        && request.resource.data.services.size() > 0
+        && request.resource.data.services.size() <= 30
+        && request.resource.data.financeCategories is list
+        && request.resource.data.financeCategories.size() > 0
+        && request.resource.data.financeCategories.size() <= 50
+        && request.resource.data.updatedAt is timestamp
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
     }
 
     match /{document=**} {

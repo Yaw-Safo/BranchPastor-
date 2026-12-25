@@ -49,6 +49,9 @@ import {
 import { auth } from "./firebase";
 import ChurchManagement from "./ChurchManagement.jsx";
 import VisitorsPage from "./VisitorsPage.jsx";
+import ChurchSettingsPage from "./ChurchSettingsPage.jsx";
+import ReportsPage from "./ReportsPage.jsx";
+import { DEFAULT_CHURCH_SETTINGS, normalizeChurchSettings } from "./churchSettings.js";
 
 const CATEGORIES = [
   "Sabbath school",
@@ -333,6 +336,13 @@ function formatGhs(pesewas) {
     currency: "GHS",
     maximumFractionDigits: 0,
   }).format((pesewas || 0) / 100);
+}
+
+function printMemberIdCard() {
+  const clearPrintMode = () => document.body.classList.remove("print-id-card-only");
+  document.body.classList.add("print-id-card-only");
+  window.addEventListener("afterprint", clearPrintMode, { once: true });
+  window.print();
 }
 
 function LoginScreen({ onLogin, error, busy }) {
@@ -645,7 +655,7 @@ function AbsenteeMonitoring({ members, attendanceEvents, loading, canExport, onV
   );
 }
 
-function MemberForm({ onClose, onSave, saving, error }) {
+function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
   const [form, setForm] = useState({
     firstName: "",
     middleName: "",
@@ -783,7 +793,8 @@ function MemberForm({ onClose, onSave, saving, error }) {
               <input value={form.branch} onChange={(e) => update("branch", e.target.value)} />
             </Field>
             <Field label="Department or fellowship">
-              <input value={form.department} onChange={(e) => update("department", e.target.value)} />
+              <input list="church-department-options" value={form.department} onChange={(e) => update("department", e.target.value)} />
+              <datalist id="church-department-options">{departments.map((department) => <option key={department} value={department} />)}</datalist>
             </Field>
           </div>
           <div className="form-grid two">
@@ -1105,8 +1116,23 @@ function MemberProfileDialog({
           <div className="member-profile-actions">
             {member.phone && <a className="button button-quiet" href={`tel:${member.phone}`}><Phone size={15} /> Call</a>}
             {member.email && <a className="button button-quiet" href={`mailto:${member.email}`}>Email</a>}
+            {canEdit && <button className="button button-quiet" onClick={printMemberIdCard}><Printer size={15} /> Print ID card</button>}
           </div>
         </div>
+        <article className="member-id-card" aria-label={`ID card preview for ${memberName(member)}`}>
+          <div className="member-id-card-brand"><strong>BRANCHPASTOR</strong><span>CHURCH MEMBER</span></div>
+          <div className="member-id-card-person">
+            <div className="member-id-card-avatar">{initials(member) || "?"}</div>
+            <div><strong>{memberName(member) || "Church member"}</strong><span>{getMemberGroup(member) || "Group not assigned"}</span></div>
+          </div>
+          <div className="member-id-card-details">
+            <span><small>MEMBER ID</small><strong>{member.memberId || "ID not recorded"}</strong></span>
+            {getMemberSabbathClass(member) && <span><small>SABBATH CLASS</small><strong>{getMemberSabbathClass(member)}</strong></span>}
+            {member.branch && <span><small>BRANCH</small><strong>{member.branch}</strong></span>}
+            {member.department && <span><small>DEPARTMENT</small><strong>{member.department}</strong></span>}
+          </div>
+          <div className="member-id-card-footer">Membership status: {member.membershipStatus || "Not recorded"}</div>
+        </article>
         <div className="member-profile-content">
           <section className="member-profile-section">
             <h3>Personal information</h3>
@@ -1364,6 +1390,8 @@ export default function App() {
   const [db, setDb] = useState(null);
   const [dbLoading, setDbLoading] = useState(false);
   const [profile, setProfile] = useState(null);
+  const [churchSettings, setChurchSettings] = useState(DEFAULT_CHURCH_SETTINGS);
+  const [settingsError, setSettingsError] = useState("");
   const [authLoading, setAuthLoading] = useState(true);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -1448,6 +1476,22 @@ export default function App() {
           setDataError(`Could not load your account permissions: ${error.message}`);
         }
       },
+    );
+  }, [user, db]);
+
+  useEffect(() => {
+    if (!user || !db) {
+      setChurchSettings(DEFAULT_CHURCH_SETTINGS);
+      setSettingsError("");
+      return undefined;
+    }
+    return onSnapshot(
+      doc(db, "church_settings", "main"),
+      (snapshot) => {
+        setChurchSettings(normalizeChurchSettings(snapshot.exists() ? snapshot.data() : null));
+        setSettingsError("");
+      },
+      (error) => setSettingsError(`Could not load church settings: ${error.message}`),
     );
   }, [user, db]);
 
@@ -1554,6 +1598,7 @@ export default function App() {
     "data_entry_officer",
   ].includes(profile?.role);
   const canManageFinances = FINANCE_ROLES.has(profile?.role);
+  const reportLoading = membersLoading || attendanceLoading || visitorsLoading || (canManageFinances && financialLoading);
   const filteredMembers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
     return members.filter((member) => {
@@ -2056,18 +2101,32 @@ export default function App() {
               notice={teamNotice}
               error={teamError}
             />
-          ) : ["Attendance", "Finance", "Reports"].includes(activePage) ? (
+          ) : ["Attendance", "Finance"].includes(activePage) ? (
             <ChurchManagement
               db={db}
               user={user}
               profile={profile}
               members={members}
+              settings={churchSettings}
               section={activePage}
               focusService={focusService}
             />
+          ) : activePage === "Reports" ? (
+            <ReportsPage
+              db={db}
+              profile={profile}
+              members={members}
+              attendanceEvents={attendanceEvents}
+              financialRecords={financialRecords}
+              visitorRecords={visitorRecords}
+              loading={reportLoading}
+              canViewFinance={canManageFinances}
+            />
           ) : activePage === "Visitors" ? (
-            <VisitorsPage db={db} user={user} profile={profile} />
-          ) : ["SMS portal", "Settings"].includes(activePage) ? (
+            <VisitorsPage db={db} user={user} profile={profile} settings={churchSettings} />
+          ) : activePage === "Settings" ? (
+            <ChurchSettingsPage db={db} user={user} profile={profile} settings={churchSettings} settingsError={settingsError} />
+          ) : activePage === "SMS portal" ? (
             <ModuleStatusPage page={activePage} />
           ) : activePage === "Dashboard" ? (
             <>
@@ -2260,7 +2319,7 @@ export default function App() {
           <footer className="page-footer"><span>Made with care for your church community</span><span>BranchPastor <i>·</i> Church management</span></footer>
         </div>
       </main>
-      {showForm && <MemberForm onClose={() => setShowForm(false)} onSave={handleSaveMember} saving={saving} error={formError} />}
+      {showForm && <MemberForm onClose={() => setShowForm(false)} onSave={handleSaveMember} saving={saving} error={formError} departments={churchSettings.departments} />}
       {selectedMember && ["Dashboard", "Membership"].includes(activePage) && (
         <MemberProfileDialog
           member={selectedMember}
@@ -2293,12 +2352,6 @@ function ModuleStatusPage({ page }) {
       eyebrow: "CHURCH COMMUNICATIONS",
       title: "SMS portal",
       description: "Bulk messaging is not connected yet. No messages will be sent until an SMS provider and consent-aware recipient workflow are configured.",
-    },
-    Settings: {
-      icon: Settings,
-      eyebrow: "WORKSPACE PREFERENCES",
-      title: "Settings",
-      description: "Church profile, branch, and system preferences are not configurable here yet.",
     },
   }[page];
   const Icon = details.icon;
