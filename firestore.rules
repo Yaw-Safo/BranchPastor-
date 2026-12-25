@@ -84,6 +84,13 @@ service cloud.firestore {
           || data.get('name', '') == myProfile().get('branch', ''));
     }
 
+    function isRegionalAccess() {
+      return hasProfile()
+        && hasWorkspace()
+        && !isBranchAccess()
+        && myProfile().get('accessLevel', 'regional') == 'regional';
+    }
+
     function canReadMembers() {
       return signedIn() && myRole() in [
         'super_admin',
@@ -95,7 +102,7 @@ service cloud.firestore {
     }
 
     function canWriteMembers() {
-      return signedIn() && myRole() in [
+      return signedIn() && isBranchAccess() && myRole() in [
         'super_admin',
         'church_admin',
         'education_coordinator',
@@ -193,6 +200,16 @@ service cloud.firestore {
       ];
     }
 
+    function canManageBranches() {
+      return canManageChurchRecords()
+        && isRegionalAccess();
+    }
+
+    function canManageAttendance() {
+      return canManageChurchRecords()
+        && isBranchAccess();
+    }
+
     function canManageFinances() {
       return signedIn() && !isBranchAccess() && myRole() in [
         'super_admin',
@@ -205,11 +222,48 @@ service cloud.firestore {
         || (isBranchAccess() && myRole() in ['super_admin', 'church_admin']);
     }
 
-    function isRegionalAccess() {
-      return hasProfile()
-        && hasWorkspace()
+    function isMemberlessFinancialRecord(data) {
+      return (!data.keys().hasAny(['memberId'])
+          || data.get('memberId', null) == null)
+        && (!data.keys().hasAny(['memberName'])
+          || data.get('memberName', null) == null);
+    }
+
+    function validRegionalBranchFinancialRecord(data) {
+      let branchId = data.get('branchId', '');
+      let branchPath = /databases/$(database)/documents/branches/$(branchId);
+      return isMemberlessFinancialRecord(data)
+        && branchId is string
+        && branchId.size() > 0
+        && data.get('branch', '') is string
+        && exists(branchPath)
+        && get(branchPath).data.workspaceId == myWorkspaceId()
+        && get(branchPath).data.region == myProfile().get('region', '')
+        && get(branchPath).data.name == data.branch;
+    }
+
+    function canReadRegionalBranchRecord(data) {
+      return canReadMembers()
         && !isBranchAccess()
-        && myProfile().get('accessLevel', 'regional') == 'regional';
+        && (isNationalAccess()
+          || (isRegionalAccess()
+            && data.get('workspaceId', '') == myWorkspaceId()
+            && data.get('region', '') == myProfile().get('region', '')));
+    }
+
+    function registeredBranchInMyRegion(data) {
+      let branchId = data.get('branchId', '');
+      let branchPath = /databases/$(database)/documents/branches/$(branchId);
+      return branchId is string
+        && branchId.size() > 0
+        && exists(branchPath)
+        && get(branchPath).data.workspaceId == myWorkspaceId()
+        && get(branchPath).data.region == myProfile().get('region', '')
+        && get(branchPath).data.name == data.get('branch', '');
+    }
+
+    function canManageMemberFinancialTargets() {
+      return canManageFinances() && !isRegionalAccess();
     }
 
     function validFundraisingCampaign() {
@@ -242,6 +296,10 @@ service cloud.firestore {
         && data.workspaceId.size() > 0
         && exists(/databases/$(database)/documents/workspaces/$(data.workspaceId))
         && get(/databases/$(database)/documents/workspaces/$(data.workspaceId)).data.region == data.region
+        && (isNationalAccess()
+          || (isRegionalAccess()
+            && data.workspaceId == myWorkspaceId()
+            && data.region == myProfile().get('region', '')))
         && data.workspaceName is string
         && data.workspaceName.size() > 0
         && data.workspaceName.size() <= 100
@@ -611,8 +669,13 @@ service cloud.firestore {
 
     match /branches/{branchId} {
       allow get, list: if canReadMembers() && branchRecordInScope(resource.data);
-      allow create: if canManageChurchRecords()
+      allow create: if canManageBranches()
         && creatingInMyWorkspace()
+        && request.resource.data.workspaceId is string
+        && request.resource.data.workspaceId == myWorkspaceId()
+        && request.resource.data.region == myProfile().get('region', '')
+        && exists(/databases/$(database)/documents/workspaces/$(request.resource.data.workspaceId))
+        && get(/databases/$(database)/documents/workspaces/$(request.resource.data.workspaceId)).data.region == request.resource.data.region
         && request.resource.data.keys().hasAll([
           'id',
           'name',
@@ -642,7 +705,7 @@ service cloud.firestore {
         && request.resource.data.createdAt is timestamp
         && request.resource.data.createdBy == request.auth.uid;
       allow update: if false;
-      allow delete: if canManageChurchRecords() && inMyWorkspace();
+      allow delete: if canManageBranches() && inMyWorkspace();
     }
 
     match /users/{userId} {
@@ -709,7 +772,7 @@ service cloud.firestore {
             && validMember()
             && request.resource.data.createdBy == resource.data.createdBy
             && request.resource.data.createdAt == resource.data.createdAt));
-      allow delete: if isSuperAdmin() && inMyWorkspace();
+      allow delete: if isBranchAccess() && isSuperAdmin() && inMyWorkspace();
     }
 
     match /member_private_contacts/{memberId} {
@@ -817,7 +880,7 @@ service cloud.firestore {
 
     match /attendance_events/{eventId} {
       allow read: if canReadMembers() && inMyWorkspace();
-      allow create: if canManageChurchRecords()
+      allow create: if canManageAttendance()
         && creatingInMyWorkspace()
         && request.resource.data.keys().hasAll([
           'eventName',
@@ -846,7 +909,100 @@ service cloud.firestore {
         && request.resource.data.recordedBy == request.auth.uid
         && request.resource.data.createdAt is timestamp;
       allow update: if false;
-      allow delete: if isSuperAdmin() && inMyWorkspace();
+      allow delete: if isBranchAccess() && isSuperAdmin() && inMyWorkspace();
+    }
+
+    match /regional_branch_events/{eventId} {
+      allow read: if canReadRegionalBranchRecord(resource.data);
+      allow create: if canManageBranches()
+        && creatingInMyWorkspace()
+        && request.resource.data.keys().hasAll([
+          'workspaceId',
+          'region',
+          'eventName',
+          'date',
+          'branchAttendance',
+          'recordedBy',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'workspaceId',
+          'region',
+          'eventName',
+          'date',
+          'branchAttendance',
+          'recordedBy',
+          'createdAt'
+        ])
+        && request.resource.data.workspaceId == myWorkspaceId()
+        && request.resource.data.region == myProfile().get('region', '')
+        && request.resource.data.eventName is string
+        && request.resource.data.eventName.size() > 0
+        && request.resource.data.eventName.size() <= 100
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.branchAttendance is map
+        && request.resource.data.branchAttendance.size() > 0
+        && request.resource.data.branchAttendance.size() <= 500
+        && request.resource.data.recordedBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp;
+      allow update, delete: if false;
+    }
+
+    match /branch_visits/{visitId} {
+      allow read: if canReadMembers()
+        && (isNationalAccess()
+          || (isRegionalAccess()
+            && resource.data.get('workspaceId', '') == myWorkspaceId()
+            && resource.data.get('region', '') == myProfile().get('region', ''))
+          || (isBranchAccess()
+            && resource.data.get('workspaceId', '') == myWorkspaceId()
+            && resource.data.get('branch', '') == myProfile().get('branch', '')));
+      allow create: if canManageBranches()
+        && creatingInMyWorkspace()
+        && request.resource.data.keys().hasAll([
+          'workspaceId',
+          'region',
+          'branchId',
+          'branch',
+          'visitDate',
+          'visitTime',
+          'purpose',
+          'status',
+          'scheduledBy',
+          'createdBy',
+          'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'workspaceId',
+          'region',
+          'branchId',
+          'branch',
+          'visitDate',
+          'visitTime',
+          'purpose',
+          'status',
+          'scheduledBy',
+          'createdBy',
+          'createdAt'
+        ])
+        && request.resource.data.workspaceId == myWorkspaceId()
+        && request.resource.data.region == myProfile().get('region', '')
+        && request.resource.data.visitDate is string
+        && request.resource.data.visitDate.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && request.resource.data.visitTime is string
+        && request.resource.data.visitTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+        && request.resource.data.purpose is string
+        && request.resource.data.purpose.size() > 0
+        && request.resource.data.purpose.size() <= 200
+        && request.resource.data.status == 'SCHEDULED'
+        && request.resource.data.scheduledBy is string
+        && request.resource.data.scheduledBy.size() > 0
+        && request.resource.data.scheduledBy.size() <= 120
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is timestamp
+        && registeredBranchInMyRegion(request.resource.data);
+      allow update, delete: if false;
     }
 
     match /visitors/{visitorId} {
@@ -968,10 +1124,11 @@ service cloud.firestore {
       allow get, list: if canReadMembers()
         && (!hasWorkspace() || isNationalAccess() || resource.data.workspaceId == myWorkspaceId());
       allow create: if canManageFinances()
-        && isNationalAccess()
+        && (isNationalAccess() || isRegionalAccess())
         && validFundraisingCampaign();
       allow update: if canManageFinances()
-        && isNationalAccess()
+        && (isNationalAccess()
+          || (isRegionalAccess() && resource.data.workspaceId == myWorkspaceId()))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status',
           'updatedAt',
@@ -998,7 +1155,8 @@ service cloud.firestore {
     }
 
     match /financial_transactions/{transactionId} {
-      allow read: if (canManageFinances() && inMyWorkspace())
+      allow read: if (canManageFinances() && inMyWorkspace()
+        && (!isRegionalAccess() || isMemberlessFinancialRecord(resource.data)))
         || (isBranchAccess()
           && inMyWorkspace()
           && (!resource.data.keys().hasAny(['memberId'])
@@ -1007,6 +1165,7 @@ service cloud.firestore {
       allow create: if canManageScopedFinances()
         && !isFundraisingTransaction(request.resource.data)
         && creatingInMyWorkspace()
+        && (!isRegionalAccess() || validRegionalBranchFinancialRecord(request.resource.data))
         && (!isBranchAccess()
           || (request.resource.data.get('memberId', null) == null
             || memberInMyBranch(request.resource.data.get('memberId', ''))))
@@ -1036,7 +1195,8 @@ service cloud.firestore {
           'recordedBy',
           'createdAt',
           'workspaceId',
-          'branch'
+          'branch',
+          'branchId'
         ])
         && request.resource.data.type in [
           'welfare_contribution',
@@ -1072,8 +1232,8 @@ service cloud.firestore {
     }
 
     match /member_financial_targets/{memberId} {
-      allow read: if canManageFinances() && inMyWorkspace();
-      allow create, update: if canManageFinances()
+      allow read: if canManageMemberFinancialTargets() && inMyWorkspace();
+      allow create, update: if canManageMemberFinancialTargets()
         && (!hasWorkspace() || (
           getAfter(/databases/$(database)/documents/members/$(memberId)).data.workspaceId == myWorkspaceId()
           && request.resource.data.keys().hasAny(['workspaceId'])
@@ -1097,7 +1257,7 @@ service cloud.firestore {
         && request.resource.data.categoryTargets.keys().size() <= 50
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedBy == request.auth.uid;
-      allow delete: if canManageFinances() && inMyWorkspace();
+      allow delete: if canManageMemberFinancialTargets() && inMyWorkspace();
     }
 
     match /church_settings/{settingsId} {
