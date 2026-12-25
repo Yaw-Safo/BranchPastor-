@@ -116,6 +116,7 @@ async function main() {
       transaction.create(profileRef, {
         displayName,
         role: "super_admin",
+        accessLevel: "national",
         createdAt: FieldValue.serverTimestamp(),
         createdBy: user.uid,
       });

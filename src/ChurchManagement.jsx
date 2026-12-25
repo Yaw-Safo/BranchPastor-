@@ -16,7 +16,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
-import { withWorkspace, workspaceCollection } from "./workspace.js";
+import { accessCollection, isBranchProfile, withWorkspace } from "./workspace.js";
 
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
 const WRITE_ROLES = new Set([
@@ -205,6 +205,7 @@ export default function ChurchManagement({
 
   const canManageChurchRecords = WRITE_ROLES.has(profile?.role);
   const canManageFinances = FINANCE_ROLES.has(profile?.role);
+  const branchScoped = isBranchProfile(profile);
   const initialTab = section === "Finance"
     ? "Finances"
     : section === "Reports"
@@ -226,7 +227,7 @@ export default function ChurchManagement({
     const errors = [];
     const addCollectionListener = (name, setter) => {
       unsubscribers.push(onSnapshot(
-        workspaceCollection(db, name, workspaceId),
+        accessCollection(db, name, profile, branchScoped ? { branchField: "branch" } : {}),
         (snapshot) => {
           setter(snapshot.docs.map((record) => ({
             id: record.id,
@@ -247,7 +248,7 @@ export default function ChurchManagement({
       addCollectionListener("financial_transactions", setFinancialRecords);
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [db, user, canManageFinances, workspaceId]);
+  }, [db, user, profile, canManageFinances, workspaceId, branchScoped]);
 
   const memberById = useMemo(
     () => new Map(members.map((member) => [member.id, member])),
@@ -421,6 +422,7 @@ export default function ChurchManagement({
     try {
       const eventRef = doc(collection(db, "attendance_events"));
       await setDoc(eventRef, withWorkspace(workspaceId, {
+        ...(branchScoped ? { branch: profile.branch || "" } : {}),
         eventName: cleanName,
         date: eventDate,
         memberMarks: Object.fromEntries(attendanceRosterMembers.map((member) => [member.id, marks[member.id]])),
@@ -473,6 +475,7 @@ export default function ChurchManagement({
     try {
       const selectedMember = memberById.get(transaction.memberId);
       await setDoc(doc(collection(db, "financial_transactions")), withWorkspace(workspaceId, {
+        ...(branchScoped ? { branch: profile.branch || "" } : {}),
         type: selectedCategory.direction === "expense" ? "expense" : selectedCategory.transactionType,
         category: selectedCategory.label,
         categoryId: selectedCategory.id,

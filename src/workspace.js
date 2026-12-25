@@ -67,7 +67,7 @@ export function normalizeName(value) {
 export function memberMatchesBranch(member, profile) {
   if (!isBranchProfile(profile)) return true;
   const assignedBranch = normalizeName(profile.branch);
-  if (!assignedBranch) return true;
+  if (!assignedBranch) return false;
   return normalizeName(member?.branch) === assignedBranch;
 }
 
@@ -92,11 +92,17 @@ export function createBranchData(profile, { name, region, leader = "", workspace
   };
 }
 
-export function accessCollection(db, name, profile) {
+export function accessCollection(db, name, profile, options = {}) {
   const base = collection(db, name);
   if (isNationalProfile(profile)) return base;
   const workspaceId = profile?.workspaceId || "";
-  return workspaceId ? query(base, where("workspaceId", "==", workspaceId)) : base;
+  if (!workspaceId) return query(base, where("workspaceId", "==", "__no_workspace__"));
+  const constraints = [where("workspaceId", "==", workspaceId)];
+  const branchField = typeof options.branchField === "string" ? options.branchField.trim() : "";
+  if (isBranchProfile(profile) && branchField && profile?.branch) {
+    constraints.push(where(branchField, "==", profile.branch));
+  }
+  return query(base, ...constraints);
 }
 
 export function regionWorkspaceName(region) {

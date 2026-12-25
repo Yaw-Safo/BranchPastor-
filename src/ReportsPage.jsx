@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { onSnapshot } from "firebase/firestore";
 import { Download, FileText, Printer } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
-import { workspaceCollection } from "./workspace.js";
+import { accessCollection, isBranchProfile } from "./workspace.js";
 
 const REPORT_TABS = ["Membership", "Attendance", "Finance", "Visitors", "Follow-up"];
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
@@ -112,6 +112,7 @@ export default function ReportsPage({
   const [interactions, setInteractions] = useState([]);
   const [interactionsLoading, setInteractionsLoading] = useState(false);
   const [interactionsError, setInteractionsError] = useState("");
+  const branchScoped = isBranchProfile(profile);
   const canViewFollowUps = FOLLOW_UP_ROLES.has(profile?.role);
   const canViewFinanceRecords = canViewFinance && FINANCE_ROLES.has(profile?.role);
   const canExport = activeTab === "Finance"
@@ -129,7 +130,7 @@ export default function ReportsPage({
     setInteractionsLoading(true);
     setInteractionsError("");
     return onSnapshot(
-      workspaceCollection(db, "visitor_interactions", workspaceId),
+      accessCollection(db, "visitor_interactions", profile, branchScoped ? { branchField: "branch" } : {}),
       (snapshot) => {
         setInteractions(snapshot.docs.map((record) => ({ id: record.id, ...record.data() })));
         setInteractionsLoading(false);
@@ -139,7 +140,7 @@ export default function ReportsPage({
         setInteractionsLoading(false);
       },
     );
-  }, [activeTab, canViewFollowUps, db, workspaceId]);
+  }, [activeTab, canViewFollowUps, db, profile, workspaceId, branchScoped]);
 
   const visitorById = useMemo(
     () => new Map(visitorRecords.map((visitor) => [visitor.id, visitor])),
