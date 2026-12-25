@@ -2939,10 +2939,10 @@ export default function App() {
     }));
     const unassigned = membersWithActivityStatus.filter((member) => !getMemberGroup(member)).length;
     if (unassigned) groupItems.push({ label: "Unassigned", value: unassigned });
-    const distributions = (field, values, source = membersWithActivityStatus) => values.map((value) => ({
+    const distributions = (field, values, source = membersWithActivityStatus, includeZero = false) => values.map((value) => ({
       label: value,
       value: source.filter((member) => member[field] === value).length,
-    })).filter((item) => item.value);
+    })).filter((item) => includeZero || item.value);
     const departments = new Map();
     for (const member of membersWithActivityStatus) {
       const department = member.department?.trim();
@@ -2971,8 +2971,8 @@ export default function App() {
       },
       mainStreamTotal: mainStreamMembers.length,
       groups: groupItems,
-      maritalStatus: distributions("maritalStatus", ["Single", "Married", "Divorced"], mainStreamMembers),
-      employment: distributions("employmentStatus", ["Employed", "Self Employed", "Unemployed"]),
+      maritalStatus: distributions("maritalStatus", ["Single", "Married", "Divorced"], mainStreamMembers, true),
+      employment: distributions("employmentStatus", ["Employed", "Self Employed", "Unemployed"], membersWithActivityStatus, true),
       departments: [...departments]
         .map(([label, value]) => ({ label, value }))
         .sort((left, right) => right.value - left.value || left.label.localeCompare(right.label))
