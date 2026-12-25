@@ -17,13 +17,13 @@ export const ACCESS_LEVELS = [
     value: "national",
     label: "National Access",
     shortLabel: "National",
-    detail: "See all 9 regions, their branches and members across the church network.",
+    detail: "Oversee Regional access and monitor activity across the church network.",
   },
   {
     value: "regional",
     label: "Regional Access",
     shortLabel: "Regional",
-    detail: "See and manage the branches within one region.",
+    detail: "Manage branch records and access within one region.",
   },
   {
     value: "branch",
@@ -101,6 +101,12 @@ export function accessCollection(db, name, profile, options = {}) {
   const branchField = typeof options.branchField === "string" ? options.branchField.trim() : "";
   if (isBranchProfile(profile) && branchField && profile?.branch) {
     constraints.push(where(branchField, "==", profile.branch));
+  }
+  if (options.memberlessOnly) {
+    constraints.push(
+      where("memberId", "==", null),
+      where("memberName", "==", null),
+    );
   }
   return query(base, ...constraints);
 }

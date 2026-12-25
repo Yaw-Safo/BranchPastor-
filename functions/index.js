@@ -68,6 +68,28 @@ async function resolveRegionalWorkspace(region, callerUid, ownerUid = callerUid,
   });
   return { id: workspaceRef.id, name };
 }
+
+async function resolveRegisteredBranch(workspaceId, region, branchName) {
+  let snapshot;
+  try {
+    snapshot = await db.collection("branches")
+      .where("workspaceId", "==", workspaceId)
+      .get();
+  } catch (error) {
+    console.error("Could not verify a branch assignment.", {
+      code: error.code || "unknown",
+    });
+    throw new HttpsError("internal", "Could not verify the registered branch. Check the Cloud Function logs.");
+  }
+  const normalizedName = branchName.trim().toLowerCase();
+  const branch = snapshot.docs.find((document) =>
+    typeof document.get("name") === "string" &&
+    document.get("name").trim().toLowerCase() === normalizedName &&
+    document.get("region") === region,
+  );
+  return branch ? branch.get("name") : "";
+}
+
 async function recalculateMembershipActivityStatuses(memberIds, now = new Date()) {
   const ids = [...new Set(memberIds.filter((memberId) => typeof memberId === "string" && memberId))];
   if (!ids.length) return;
@@ -257,10 +279,10 @@ export const createTeamUser = onCall(
         "Regional administrators can create Branch access accounts only.",
       );
     }
-    if (callerAccessLevel === "national" && accessLevel === "branch") {
+    if (callerAccessLevel === "national" && accessLevel !== "regional") {
       throw new HttpsError(
         "permission-denied",
-        "Branch access accounts must be approved by a Super Administrator in their region.",
+        "National administrators can create Regional access accounts only.",
       );
     }
 
@@ -296,6 +318,20 @@ export const createTeamUser = onCall(
       const workspace = await resolveRegionalWorkspace(targetRegion, request.auth.uid);
       targetWorkspaceId = workspace.id;
       targetWorkspaceName = workspace.name;
+    }
+    if (accessLevel === "branch") {
+      const registeredBranch = await resolveRegisteredBranch(
+        targetWorkspaceId,
+        targetRegion,
+        targetBranch,
+      );
+      if (!registeredBranch) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Add this branch to the regional branch register before assigning Branch access.",
+        );
+      }
+      targetBranch = registeredBranch;
     }
 
     let newUser;
@@ -488,6 +524,16 @@ export const approveAccessRequest = onCall(
         name: workspaceDocument.get("name") || `${region} Region Workspace`,
       };
     }
+    let approvedBranch = "";
+    if (accessLevel === "branch") {
+      approvedBranch = await resolveRegisteredBranch(workspace.id, region, branch.trim());
+      if (!approvedBranch) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This branch is not in the regional branch register. Ask the Regional administrator to add it first.",
+        );
+      }
+    }
 
     const userRef = db.doc(`users/${requestId}`);
     try {
@@ -516,7 +562,7 @@ export const approveAccessRequest = onCall(
           workspaceId: workspace.id,
           workspaceName: workspace.name,
           region,
-          ...(accessLevel === "branch" ? { branch: branch.trim() } : {}),
+          ...(accessLevel === "branch" ? { branch: approvedBranch } : {}),
           status: "ACTIVE",
           createdAt: accessRequest.get("createdAt") || now,
           createdBy: requestId,
@@ -543,7 +589,7 @@ export const approveAccessRequest = onCall(
       uid: requestId,
       accessLevel,
       region,
-      branch: accessLevel === "branch" ? branch.trim() : "",
+      branch: approvedBranch,
       workspaceId: workspace.id,
     };
   },
@@ -606,11 +652,9 @@ export const recordFundraisingPayment = onCall(
         }
 
         const callerLevel = accessLevelFromProfile(caller);
-        const callerRole = caller.get("role");
         const branchAccess = callerLevel === "branch";
-        const financeAccess = !branchAccess && ["super_admin", "church_admin"].includes(callerRole);
-        if (!branchAccess && !financeAccess) {
-          throw new HttpsError("permission-denied", "Your access does not permit recording fundraising payments.");
+        if (!branchAccess) {
+          throw new HttpsError("permission-denied", "Only Branch accounts can record member fundraising payments.");
         }
 
         const campaignWorkspaceId = campaign.get("workspaceId");
@@ -633,7 +677,6 @@ export const recordFundraisingPayment = onCall(
           groupTarget <= 0 ||
           !Number.isSafeInteger(perMemberTarget) ||
           perMemberTarget <= 0 ||
-          (callerLevel === "regional" && campaignWorkspaceId !== callerWorkspaceId) ||
           (branchAccess && (
             callerWorkspaceId !== campaignWorkspaceId ||
             !callerBranch ||

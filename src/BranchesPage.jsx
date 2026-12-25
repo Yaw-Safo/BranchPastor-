@@ -37,7 +37,12 @@ export default function BranchesPage({
   const isNational = accessLevel === "national";
   const isRegional = accessLevel === "regional";
   const isBranch = accessLevel === "branch";
-  const canManage = isNational || isRegional;
+  const canManage = isRegional && [
+    "super_admin",
+    "church_admin",
+    "education_coordinator",
+    "data_entry_officer",
+  ].includes(profile?.role);
   const defaultRegion = profile?.region || GHANA_REGIONS[0];
   const [selectedRegion, setSelectedRegion] = useState(defaultRegion);
   const [form, setForm] = useState({ region: defaultRegion, name: "", leader: "" });
@@ -279,7 +284,7 @@ export default function BranchesPage({
         </section>
         {error && <div className="notice-error" role="alert">{error}</div>}
         <section className="branch-stat-grid">
-          <StatBlock label="Branch" value={myBranch.name || profile.branch || "Not set"} note="Assigned to your account" tone="green" />
+          <StatBlock label="Branch" value={myBranch.name || profile.branch || "Not set"} note="Assigned to your account" tone="blue" />
           <StatBlock label="Region" value={profile.region || "Not set"} note="Regional oversight" tone="blue" />
           <StatBlock label="Members" value={loading ? "…" : members.length} note="Members in your branch" tone="amber" />
         </section>
@@ -316,7 +321,7 @@ export default function BranchesPage({
           <h1>{isNational ? "Regions & branches" : `${profile.region || "Region"} branches`}</h1>
           <p>
             {isNational
-              ? "See all 9 regions, their branches and membership totals from one national view."
+              ? "Monitor regional workspaces and branch activity across the network. Regional administrators manage branch records."
               : "See and manage the branches that belong to your region."}
           </p>
         </div>
@@ -332,14 +337,14 @@ export default function BranchesPage({
       <section className="branch-stat-grid" aria-label="Network summary">
         {isNational ? (
           <>
-            <StatBlock label="Regions" value={GHANA_REGIONS.length} note="All church regions" tone="green" />
+            <StatBlock label="Regions" value={GHANA_REGIONS.length} note="All church regions" tone="blue" />
             <StatBlock label="Branches" value={loading ? "…" : visibleBranches.length} note="Registered across the network" tone="blue" />
-            <StatBlock label="Regions with branches" value={regionSummaries.filter((summary) => summary.branchCount > 0).length} note="Active regional workspaces" tone="purple" />
+            <StatBlock label="Regions with branches" value={regionSummaries.filter((summary) => summary.branchCount > 0).length} note="Active regional workspaces" tone="yellow" />
             <StatBlock label="Members" value={loading ? "…" : members.length} note="Visible from national access" tone="amber" />
           </>
         ) : (
           <>
-            <StatBlock label="Region" value={profile.region || "Not set"} note="Your regional scope" tone="green" />
+            <StatBlock label="Region" value={profile.region || "Not set"} note="Your regional scope" tone="blue" />
             <StatBlock label="Branches" value={loading ? "…" : visibleBranches.length} note="Branches in your region" tone="blue" />
             <StatBlock label="Members" value={loading ? "…" : members.length} note="Members in this region" tone="amber" />
           </>
@@ -351,7 +356,7 @@ export default function BranchesPage({
           <div className="panel-heading">
             <div>
               <h2>National overview</h2>
-              <p>Choose a region to inspect and manage its branches.</p>
+              <p>Choose a region to monitor its branches and regional activity.</p>
             </div>
             <span className="region-network-count">{GHANA_REGIONS.length} regions</span>
           </div>
@@ -405,8 +410,9 @@ export default function BranchesPage({
         )}
       </div>
 
-      <div className="management-grid branch-management-grid">
-        <section className="panel management-form-panel branch-form-panel">
+      <div className={`management-grid branch-management-grid${canManage ? "" : " branch-management-grid-readonly"}`}>
+        {canManage && (
+          <section className="panel management-form-panel branch-form-panel">
           <div className="panel-heading management-heading">
             <div className="management-title-wrap">
               <div className="management-heading-icon"><Plus size={17} /></div>
@@ -479,7 +485,8 @@ export default function BranchesPage({
               </button>
             </form>
           </details>
-        </section>
+          </section>
+        )}
 
         <section className="panel management-history-panel branch-list-panel">
           <div className="panel-heading management-heading">
@@ -529,11 +536,13 @@ export default function BranchesPage({
             </div>
           ) : (
             <div className="management-empty">
-              No branches have been added to {activeRegion} yet. Use the form to add the first branch.
+              {canManage
+                ? `No branches have been added to ${activeRegion} yet. Use the form to add the first branch.`
+                : `No branches have been added to ${activeRegion} yet.`}
             </div>
           )}
 
-          {unlistedBranchNames.length > 0 && (
+          {canManage && unlistedBranchNames.length > 0 && (
             <div className="branch-unlisted">
               <h3>Found in member records</h3>
               <p>These branch names appear on members but are not in the branch register yet.</p>
