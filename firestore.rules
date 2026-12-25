@@ -28,22 +28,29 @@ service cloud.firestore {
         && myWorkspaceId().size() > 0;
     }
 
+    function hasExplicitAccessLevel() {
+      return myProfile().get('accessLevel', '') in ['national', 'regional', 'branch'];
+    }
+
     function isNationalAccess() {
       return hasProfile()
-        && (myProfile().get('accessLevel', '') == 'national' || !hasWorkspace());
+        && (myProfile().get('accessLevel', '') == 'national'
+          || (!hasExplicitAccessLevel() && !hasWorkspace()));
     }
 
     function isBranchAccess() {
       return hasProfile()
         && (myProfile().get('accessLevel', '') == 'branch'
-          || (myProfile().get('branch', '') is string
+          || (!hasExplicitAccessLevel()
+            && hasWorkspace()
+            && myProfile().get('branch', '') is string
             && myProfile().get('branch', '').size() > 0));
     }
 
     function inMyWorkspace() {
-      return (!hasWorkspace()
-        || isNationalAccess()
-        || (resource.data.keys().hasAny(['workspaceId'])
+      return (isNationalAccess()
+        || (hasWorkspace()
+          && resource.data.keys().hasAny(['workspaceId'])
           && resource.data.workspaceId == myWorkspaceId()))
         && (!isBranchAccess()
           || (resource.data.keys().hasAny(['branch'])
@@ -51,8 +58,9 @@ service cloud.firestore {
     }
 
     function creatingInMyWorkspace() {
-      return (!hasWorkspace()
-        || (request.resource.data.keys().hasAny(['workspaceId'])
+      return ((!hasWorkspace() && isNationalAccess())
+        || (hasWorkspace()
+          && request.resource.data.keys().hasAny(['workspaceId'])
           && request.resource.data.workspaceId == myWorkspaceId()))
         && (!isBranchAccess()
           || (request.resource.data.keys().hasAny(['branch'])
@@ -76,9 +84,9 @@ service cloud.firestore {
     }
 
     function branchRecordInScope(data) {
-      return (!hasWorkspace()
-          || isNationalAccess()
-          || (data.keys().hasAny(['workspaceId'])
+      return (isNationalAccess()
+          || (hasWorkspace()
+            && data.keys().hasAny(['workspaceId'])
             && data.workspaceId == myWorkspaceId()))
         && (!isBranchAccess()
           || data.get('name', '') == myProfile().get('branch', ''));
@@ -88,7 +96,8 @@ service cloud.firestore {
       return hasProfile()
         && hasWorkspace()
         && !isBranchAccess()
-        && myProfile().get('accessLevel', 'regional') == 'regional';
+        && (myProfile().get('accessLevel', '') == 'regional'
+          || !hasExplicitAccessLevel());
     }
 
     function canReadMembers() {
@@ -122,12 +131,12 @@ service cloud.firestore {
 
     function isNationalSuperAdmin() {
       return isActiveSuperAdmin()
-        && (myProfile().get('accessLevel', '') == 'national' || myWorkspaceId() == '');
+        && isNationalAccess();
     }
 
     function isRegionalSuperAdmin() {
       return isActiveSuperAdmin()
-        && myProfile().get('accessLevel', '') == 'regional';
+        && isRegionalAccess();
     }
 
     function canReviewAccessRequest(data) {
@@ -639,9 +648,9 @@ service cloud.firestore {
     match /workspaces/{workspaceId} {
       allow get: if signedIn() && (request.auth.uid == workspaceId
         || (isSuperAdmin()
-          && (!hasWorkspace() || isNationalAccess() || workspaceId == myWorkspaceId())));
+          && (isNationalAccess() || workspaceId == myWorkspaceId())));
       allow list: if isSuperAdmin()
-        && (!hasWorkspace() || isNationalAccess() || resource.data.ownerUid == request.auth.uid);
+        && (isNationalAccess() || resource.data.ownerUid == request.auth.uid);
       allow create: if signedIn()
         && workspaceId == request.auth.uid
         && request.resource.data.keys().hasAll(['name', 'region', 'ownerUid'])
@@ -711,12 +720,12 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if signedIn() && (request.auth.uid == userId
         || (isSuperAdmin() && !isBranchAccess()
-          && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId())));
+          && (isNationalAccess() || resource.data.workspaceId == myWorkspaceId())));
       allow list: if isSuperAdmin() && !isBranchAccess()
-        && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId());
+        && (isNationalAccess() || resource.data.workspaceId == myWorkspaceId());
       allow create, update: if false;
       allow delete: if isSuperAdmin() && !isBranchAccess()
-        && (!hasWorkspace() || resource.data.workspaceId == myWorkspaceId());
+        && (isNationalAccess() || resource.data.workspaceId == myWorkspaceId());
     }
 
     match /access_requests/{requestId} {
@@ -777,17 +786,17 @@ service cloud.firestore {
 
     match /member_private_contacts/{memberId} {
       allow read: if canWriteMembers()
-        && (!hasWorkspace()
-          || (resource.data.keys().hasAny(['workspaceId'])
-            && resource.data.workspaceId == myWorkspaceId()))
+        && hasWorkspace()
+        && resource.data.keys().hasAny(['workspaceId'])
+        && resource.data.workspaceId == myWorkspaceId()
         && memberInMyBranch(memberId);
       allow create, update: if canWriteMembers()
         && existsAfter(/databases/$(database)/documents/members/$(memberId))
-        && (!hasWorkspace() || (
+        && hasWorkspace()
+        && (
           getAfter(/databases/$(database)/documents/members/$(memberId)).data.workspaceId == myWorkspaceId()
           && request.resource.data.keys().hasAny(['workspaceId'])
-          && request.resource.data.workspaceId == myWorkspaceId()
-        ))
+          && request.resource.data.workspaceId == myWorkspaceId())
         && (!isBranchAccess()
           || getAfter(/databases/$(database)/documents/members/$(memberId)).data.branch == myProfile().get('branch', ''))
         && request.resource.data.keys().hasAll([
@@ -872,8 +881,9 @@ service cloud.firestore {
         && request.resource.data.updatedAt is timestamp
         && request.resource.data.updatedBy == request.auth.uid;
       allow delete: if isSuperAdmin()
-        && (!hasWorkspace()
-          || (resource.data.keys().hasAny(['workspaceId'])
+        && ((!hasWorkspace() && isNationalAccess())
+          || (hasWorkspace()
+            && resource.data.keys().hasAny(['workspaceId'])
             && resource.data.workspaceId == myWorkspaceId()))
         && memberInMyBranch(memberId);
     }
@@ -1100,8 +1110,9 @@ service cloud.firestore {
         && request.resource.data.visitorId is string
         && request.resource.data.visitorId.size() > 0
         && exists(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId))
-        && (!hasWorkspace()
-          || get(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId)).data.workspaceId == myWorkspaceId())
+        && ((!hasWorkspace() && isNationalAccess())
+          || (hasWorkspace()
+            && get(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId)).data.workspaceId == myWorkspaceId()))
         && (!isBranchAccess()
           || get(/databases/$(database)/documents/visitors/$(request.resource.data.visitorId)).data.branch == myProfile().get('branch', ''))
         && request.resource.data.date is string
@@ -1122,7 +1133,8 @@ service cloud.firestore {
 
     match /fundraising_campaigns/{campaignId} {
       allow get, list: if canReadMembers()
-        && (!hasWorkspace() || isNationalAccess() || resource.data.workspaceId == myWorkspaceId());
+        && (isNationalAccess()
+          || (hasWorkspace() && resource.data.workspaceId == myWorkspaceId()));
       allow create: if canManageFinances()
         && (isNationalAccess() || isRegionalAccess())
         && validFundraisingCampaign();
@@ -1142,7 +1154,8 @@ service cloud.firestore {
 
     match /fundraising_branch_targets/{targetId} {
       allow get, list: if canReadMembers()
-        && (!hasWorkspace() || isNationalAccess() || resource.data.workspaceId == myWorkspaceId())
+        && (isNationalAccess()
+          || (hasWorkspace() && resource.data.workspaceId == myWorkspaceId()))
         && (!isBranchAccess() || resource.data.branch == myProfile().get('branch', ''));
       allow create: if canManageFinances()
         && isRegionalAccess()
@@ -1234,11 +1247,10 @@ service cloud.firestore {
     match /member_financial_targets/{memberId} {
       allow read: if canManageMemberFinancialTargets() && inMyWorkspace();
       allow create, update: if canManageMemberFinancialTargets()
-        && (!hasWorkspace() || (
-          getAfter(/databases/$(database)/documents/members/$(memberId)).data.workspaceId == myWorkspaceId()
+        && ((!hasWorkspace() && isNationalAccess()) || (hasWorkspace()
+          && getAfter(/databases/$(database)/documents/members/$(memberId)).data.workspaceId == myWorkspaceId()
           && request.resource.data.keys().hasAny(['workspaceId'])
-          && request.resource.data.workspaceId == myWorkspaceId()
-        ))
+          && request.resource.data.workspaceId == myWorkspaceId()))
         && request.resource.data.keys().hasAll([
           'memberId',
           'categoryTargets',
@@ -1262,10 +1274,11 @@ service cloud.firestore {
 
     match /church_settings/{settingsId} {
       allow read: if canReadMembers()
-        && (!hasWorkspace() || settingsId == myWorkspaceId());
+        && ((!hasWorkspace() && isNationalAccess())
+          || (hasWorkspace() && settingsId == myWorkspaceId()));
       allow create, update: if canManageChurchSettings()
         && ((hasWorkspace() && settingsId == myWorkspaceId())
-          || (!hasWorkspace() && settingsId == 'main'))
+          || (!hasWorkspace() && isNationalAccess() && settingsId == 'main'))
         && request.resource.data.keys().hasAll([
           'departments',
           'services',

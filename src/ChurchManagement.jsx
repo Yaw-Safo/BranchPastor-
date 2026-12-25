@@ -245,11 +245,17 @@ export default function ChurchManagement({
     const unsubscribers = [];
     const errors = [];
     const addCollectionListener = (name, setter) => {
-      const collectionOptions = branchScoped && ["visitors", "attendance_events", "financial_transactions"].includes(name)
-        ? { branchField: "branch" }
-        : regionalFinance && name === "financial_transactions"
+      const collectionOptions = {
+        ...(branchScoped && ["visitors", "attendance_events", "financial_transactions"].includes(name)
+          ? { branchField: "branch" }
+          : {}),
+        ...(regionalFinance && name === "financial_transactions"
           ? { memberlessOnly: true }
-          : {};
+          : {}),
+        ...(regionalFinance && name === "regional_branch_events"
+          ? { regionField: "region" }
+          : {}),
+      };
       unsubscribers.push(onSnapshot(
         accessCollection(db, name, profile, collectionOptions),
         (snapshot) => {

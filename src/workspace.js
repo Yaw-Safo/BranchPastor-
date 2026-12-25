@@ -98,6 +98,10 @@ export function accessCollection(db, name, profile, options = {}) {
   const workspaceId = profile?.workspaceId || "";
   if (!workspaceId) return query(base, where("workspaceId", "==", "__no_workspace__"));
   const constraints = [where("workspaceId", "==", workspaceId)];
+  const regionField = typeof options.regionField === "string" ? options.regionField.trim() : "";
+  if (isRegionalProfile(profile) && regionField) {
+    constraints.push(where(regionField, "==", profile?.region || ""));
+  }
   const branchField = typeof options.branchField === "string" ? options.branchField.trim() : "";
   if (isBranchProfile(profile) && branchField && profile?.branch) {
     constraints.push(where(branchField, "==", profile.branch));

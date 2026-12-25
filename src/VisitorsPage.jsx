@@ -48,7 +48,12 @@ function useBranchVisits(db, user, profile, workspaceId) {
     setLoading(true);
     setError("");
     return onSnapshot(
-      accessCollection(db, "branch_visits", profile, branchScoped ? { branchField: "branch" } : {}),
+      accessCollection(
+        db,
+        "branch_visits",
+        profile,
+        branchScoped ? { branchField: "branch" } : { regionField: "region" },
+      ),
       (snapshot) => {
         setVisits(snapshot.docs.map((record) => ({
           id: record.id,
