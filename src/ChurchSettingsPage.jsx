@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { CircleDollarSign, Clock3, Plus, Settings, Trash2, Users } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
+import { workspaceSettingsId } from "./workspace.js";
 
 const SETTINGS_ROLES = new Set(["super_admin", "church_admin"]);
 
@@ -19,7 +20,7 @@ function Field({ label, children }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-export default function ChurchSettingsPage({ db, user, profile, settings, settingsError = "" }) {
+export default function ChurchSettingsPage({ db, user, profile, workspaceId = "", settings, settingsError = "" }) {
   const [draft, setDraft] = useState(settings || DEFAULT_CHURCH_SETTINGS);
   const [departmentsText, setDepartmentsText] = useState((settings?.departments || []).join("\n"));
   const [servicesText, setServicesText] = useState((settings?.services || []).join("\n"));
@@ -124,7 +125,7 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
     setError("");
     setNotice("");
     try {
-      await setDoc(doc(db, "church_settings", "main"), {
+      await setDoc(doc(db, "church_settings", workspaceSettingsId(workspaceId)), {
         departments,
         services,
         financeCategories,

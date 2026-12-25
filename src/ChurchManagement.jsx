@@ -16,6 +16,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
+import { withWorkspace, workspaceCollection } from "./workspace.js";
 
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
 const WRITE_ROLES = new Set([
@@ -164,6 +165,7 @@ export default function ChurchManagement({
   db,
   user,
   profile,
+  workspaceId = "",
   members,
   settings = DEFAULT_CHURCH_SETTINGS,
   section,
@@ -224,7 +226,7 @@ export default function ChurchManagement({
     const errors = [];
     const addCollectionListener = (name, setter) => {
       unsubscribers.push(onSnapshot(
-        collection(db, name),
+        workspaceCollection(db, name, workspaceId),
         (snapshot) => {
           setter(snapshot.docs.map((record) => ({
             id: record.id,
@@ -245,7 +247,7 @@ export default function ChurchManagement({
       addCollectionListener("financial_transactions", setFinancialRecords);
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [db, user, canManageFinances]);
+  }, [db, user, canManageFinances, workspaceId]);
 
   const memberById = useMemo(
     () => new Map(members.map((member) => [member.id, member])),
@@ -418,13 +420,13 @@ export default function ChurchManagement({
     setNotice("");
     try {
       const eventRef = doc(collection(db, "attendance_events"));
-      await setDoc(eventRef, {
+      await setDoc(eventRef, withWorkspace(workspaceId, {
         eventName: cleanName,
         date: eventDate,
         memberMarks: Object.fromEntries(attendanceRosterMembers.map((member) => [member.id, marks[member.id]])),
         recordedBy: user.uid,
         createdAt: serverTimestamp(),
-      });
+      }));
       setAttendanceEvents((existing) => [{
         id: eventRef.id,
         eventName: cleanName,
@@ -470,7 +472,7 @@ export default function ChurchManagement({
     setNotice("");
     try {
       const selectedMember = memberById.get(transaction.memberId);
-      await setDoc(doc(collection(db, "financial_transactions")), {
+      await setDoc(doc(collection(db, "financial_transactions")), withWorkspace(workspaceId, {
         type: selectedCategory.direction === "expense" ? "expense" : selectedCategory.transactionType,
         category: selectedCategory.label,
         categoryId: selectedCategory.id,
@@ -482,7 +484,7 @@ export default function ChurchManagement({
         memberName: selectedMember ? getMemberName(selectedMember) : null,
         recordedBy: user.uid,
         createdAt: serverTimestamp(),
-      });
+      }));
       setTransaction((current) => ({
         ...current,
         amount: "",
@@ -558,7 +560,13 @@ export default function ChurchManagement({
           {attendanceDateRange.valid ? (
             <div className="attendance-summary-grid">
               <div><strong>{loading ? "…" : attendanceAnalytics.averagePresent}</strong><span>Average present / late per service</span></div>
-              <div><strong>{loading ? "…" : `${attendanceAnalytics.attendanceRate}%`}</strong><span>Attendance rate</span></div>
+              <div className="attendance-rate-card">
+                <strong>{loading ? "…" : `${attendanceAnalytics.attendanceRate}%`}</strong>
+                <span>Attendance rate</span>
+                <i className="attendance-rate-meter" aria-hidden="true">
+                  <b style={{ width: `${loading ? 0 : Math.max(0, Math.min(100, attendanceAnalytics.attendanceRate))}%` }} />
+                </i>
+              </div>
               <div><strong>{loading ? "…" : attendanceAnalytics.present}</strong><span>Present marks</span></div>
               <div><strong>{loading ? "…" : attendanceAnalytics.absent}</strong><span>Absent marks</span></div>
             </div>

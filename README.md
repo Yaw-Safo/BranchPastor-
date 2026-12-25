@@ -1,6 +1,6 @@
-# BranchPastor Church Management
+# KAMOG Church Management
 
-BranchPastor is a Firebase-backed church management app for membership, attendance, finance, visitor follow-up, and church operations. Its navigation includes Dashboard, Membership, Attendance, Finance, Visitors, SMS portal, Reports, Settings, and Manage users (Super Administrator only).
+KAMOG is a Firebase-backed church management app for regional church workspaces, membership, attendance, finance, visitor follow-up, and church operations. Each region can create its own isolated workspace from the sign-in page. Its navigation includes Dashboard, Membership, Attendance, Finance, Visitors, SMS portal, Reports, Settings, and Manage users (workspace Super Administrator).
 
 The Dashboard provides live totals for members, visitor records, income, and expenses; six-month financial and attendance charts; upcoming birthdays; absentee monitoring; and quick actions for **Add Member**, **Record Finance**, **New Service**, and **Send SMS**. Absentee monitoring uses explicit attendance marks, counts consecutive unexcused absences, and groups risk at 14, 30, and 90 days. Authorized member managers can export CSV or print/save the report as PDF. New Service opens the attendance form. Send SMS opens the SMS portal; sending remains unavailable until an SMS provider is configured.
 
@@ -19,7 +19,7 @@ The Dashboard provides live totals for members, visitor records, income, and exp
    npm.cmd run admin:bootstrap
    ```
 
-   The command securely prompts for the administrator's name, email, and password (password input is hidden). It creates the Firebase Authentication account and `users/{uid}` profile, then writes a one-time `system/bootstrap` marker. The command refuses to run again if an administrator or setup marker already exists. Do not add public admin registration or assign administrator roles from the client.
+   The command securely prompts for the administrator's name, email, and password (password input is hidden). It creates the Firebase Authentication account and `users/{uid}` profile, then writes a one-time `system/bootstrap` marker. The command refuses to run again if an administrator or setup marker already exists. Regional workspace sign-up from the login page creates a scoped `super_admin` profile for that region only.
 7. Install the callable function dependencies with `npm.cmd install --prefix functions`.
 8. Log in to Firebase CLI and deploy the account-management function:
 

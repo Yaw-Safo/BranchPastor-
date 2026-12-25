@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, onSnapshot } from "firebase/firestore";
+import { onSnapshot } from "firebase/firestore";
 import { Download, FileText, Printer } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
+import { workspaceCollection } from "./workspace.js";
 
 const REPORT_TABS = ["Membership", "Attendance", "Finance", "Visitors", "Follow-up"];
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
@@ -85,7 +86,7 @@ function exportCsv(columns, rows, tab) {
   const url = URL.createObjectURL(new Blob(["\ufeff", contents], { type: "text/csv;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `branchpastor-${tab.toLowerCase().replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.download = `kamog-${tab.toLowerCase().replace(/\s+/g, "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -95,6 +96,7 @@ function exportCsv(columns, rows, tab) {
 export default function ReportsPage({
   db,
   profile,
+  workspaceId = "",
   settings = DEFAULT_CHURCH_SETTINGS,
   members,
   attendanceEvents,
@@ -127,7 +129,7 @@ export default function ReportsPage({
     setInteractionsLoading(true);
     setInteractionsError("");
     return onSnapshot(
-      collection(db, "visitor_interactions"),
+      workspaceCollection(db, "visitor_interactions", workspaceId),
       (snapshot) => {
         setInteractions(snapshot.docs.map((record) => ({ id: record.id, ...record.data() })));
         setInteractionsLoading(false);
@@ -137,7 +139,7 @@ export default function ReportsPage({
         setInteractionsLoading(false);
       },
     );
-  }, [activeTab, canViewFollowUps, db]);
+  }, [activeTab, canViewFollowUps, db, workspaceId]);
 
   const visitorById = useMemo(
     () => new Map(visitorRecords.map((visitor) => [visitor.id, visitor])),
@@ -307,6 +309,17 @@ export default function ReportsPage({
             <button className="report-action-button" disabled={!canExport || restricted || loading || (activeTab === "Follow-up" && interactionsLoading) || !filteredRows.length} onClick={() => exportCsv(report.columns, filteredRows, activeTab)}><Download size={14} /> CSV</button>
             <button className="report-action-button" disabled={!canExport || restricted || !filteredRows.length} onClick={() => window.print()}><Printer size={14} /> Print / PDF</button>
           </div>
+        </div>
+        <div className="report-summary-row" aria-label="Report summary">
+          <span className="report-summary-chip report-summary-chip-green">
+            <FileText size={13} /> <strong>{activeTab}</strong> report
+          </span>
+          <span className="report-summary-chip">
+            <strong>{loading ? "…" : filteredRows.length}</strong> {filteredRows.length === 1 ? "record" : "records"} in view
+          </span>
+          <span className="report-summary-chip">
+            <strong>{dateFrom || dateTo ? `${dateFrom || "Any date"} → ${dateTo || "Any date"}` : "All available dates"}</strong>
+          </span>
         </div>
         <div className="report-print-heading"><strong>{activeTab} report</strong><span>{dateFrom || dateTo ? `${dateFrom || "Any date"} – ${dateTo || "Any date"}` : "All available dates"}</span></div>
         {!canExport && !restricted && <p className="report-permission-note">Your role can view this report but cannot export it.</p>}
