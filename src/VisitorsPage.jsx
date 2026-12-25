@@ -9,9 +9,14 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { CalendarDays, MapPin, Plus, Search, Users } from "lucide-react";
+import { CalendarDays, Clock3, MapPin, Plus, Search, Users } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
-import { accessCollection, isBranchProfile, withWorkspace } from "./workspace.js";
+import {
+  accessCollection,
+  isBranchProfile,
+  isRegionalProfile,
+  withWorkspace,
+} from "./workspace.js";
 
 const WRITER_ROLES = new Set([
   "super_admin",
@@ -27,6 +32,87 @@ function todayString() {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
 }
 
+function useBranchVisits(db, user, profile, workspaceId) {
+  const [visits, setVisits] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const branchScoped = isBranchProfile(profile);
+
+  useEffect(() => {
+    if (!db || !user || !profile) {
+      setVisits([]);
+      setLoading(false);
+      setError("");
+      return undefined;
+    }
+    setLoading(true);
+    setError("");
+    return onSnapshot(
+      accessCollection(db, "branch_visits", profile, branchScoped ? { branchField: "branch" } : {}),
+      (snapshot) => {
+        setVisits(snapshot.docs.map((record) => ({
+          id: record.id,
+          ...record.data(),
+        })));
+        setLoading(false);
+      },
+      (snapshotError) => {
+        setError(`Could not load scheduled branch visits: ${snapshotError.message}`);
+        setLoading(false);
+      },
+    );
+  }, [db, user, profile, workspaceId, branchScoped]);
+
+  return { visits, loading, error };
+}
+
+function UpcomingVisitList({ visits, loading, branchName }) {
+  const upcoming = [...visits]
+    .filter((visit) => visit.status === "SCHEDULED" && visit.visitDate >= todayString())
+    .sort((left, right) => `${left.visitDate} ${left.visitTime || ""}`.localeCompare(`${right.visitDate} ${right.visitTime || ""}`));
+
+  if (loading) return <div className="table-state">Loading scheduled visits…</div>;
+  if (!upcoming.length) {
+    return <div className="management-empty">{branchName ? "No upcoming Regional visits are scheduled for this branch." : "No upcoming branch visits are scheduled."}</div>;
+  }
+  return (
+    <div className="branch-visit-list">
+      {upcoming.map((visit) => (
+        <article className="branch-visit-item" key={visit.id}>
+          <div className="branch-visit-date"><CalendarDays size={16} /><span>{visit.visitDate}</span></div>
+          <div className="branch-visit-details">
+            <strong>{visit.branch}</strong>
+            <span><Clock3 size={12} /> {visit.visitTime || "Time to be confirmed"}{visit.purpose ? ` · ${visit.purpose}` : ""}</span>
+            <small>Scheduled by {visit.scheduledBy || "Regional administration"}</small>
+          </div>
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function BranchVisitAlerts({ db, user, profile, workspaceId = "" }) {
+  const { visits, loading, error } = useBranchVisits(db, user, profile, workspaceId);
+  if (!isBranchProfile(profile)) return null;
+
+  const upcoming = visits.filter((visit) =>
+    visit.status === "SCHEDULED" && visit.visitDate >= todayString(),
+  );
+  return (
+    <section className="panel branch-visit-alert-panel" aria-label="Regional branch visit alerts" aria-live="polite">
+      <div className="panel-heading">
+        <div>
+          <h2>Regional visits</h2>
+          <p>{upcoming.length ? `${upcoming.length} upcoming visit${upcoming.length === 1 ? "" : "s"} for your branch` : "Updates scheduled by your Regional team"}</p>
+        </div>
+        <CalendarDays size={17} />
+      </div>
+      {error ? <div className="notice-error" role="alert">{error}</div> :
+        <UpcomingVisitList visits={visits} loading={loading} branchName={profile.branch} />}
+    </section>
+  );
+}
+
 function Field({ label, children, required = false }) {
   return (
     <label className="field">
@@ -36,7 +122,16 @@ function Field({ label, children, required = false }) {
   );
 }
 
-export default function VisitorsPage({ db, user, profile, workspaceId = "", settings = DEFAULT_CHURCH_SETTINGS }) {
+export default function VisitorsPage({
+  db,
+  user,
+  profile,
+  workspaceId = "",
+  settings = DEFAULT_CHURCH_SETTINGS,
+  branches = [],
+  branchesLoading = false,
+  branchesError = "",
+}) {
   const [visitors, setVisitors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -54,6 +149,15 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
   });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [visitSaving, setVisitSaving] = useState(false);
+  const [visitError, setVisitError] = useState("");
+  const [visitNotice, setVisitNotice] = useState("");
+  const [visitForm, setVisitForm] = useState({
+    branchId: "",
+    visitDate: todayString(),
+    visitTime: "10:00",
+    purpose: "",
+  });
   const [form, setForm] = useState({
     firstName: "",
     surname: "",
@@ -66,6 +170,9 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
   });
   const canWrite = WRITER_ROLES.has(profile?.role);
   const branchScoped = isBranchProfile(profile);
+  const regionalAccess = isRegionalProfile(profile);
+  const { visits: branchVisits, loading: branchVisitsLoading, error: branchVisitsError } =
+    useBranchVisits(db, user, profile, workspaceId);
   const filteredVisitors = useMemo(() => {
     const search = visitorSearch.trim().toLowerCase();
     return [...visitors]
@@ -195,6 +302,7 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
       setInteractionError("Add a brief note about the follow-up.");
       return;
     }
+
     if (["Phone call", "SMS"].includes(interactionForm.type) && !selectedVisitor.consentToContact) {
       setInteractionError("The visitor has not consented to phone or SMS follow-up.");
       return;
@@ -221,6 +329,38 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
     }
   }
 
+  async function scheduleBranchVisit(event) {
+    event.preventDefault();
+    const branch = branches.find((candidate) => candidate.id === visitForm.branchId);
+    if (!branch) {
+      setVisitError("Choose a registered branch for this visit.");
+      return;
+    }
+    setVisitSaving(true);
+    setVisitError("");
+    setVisitNotice("");
+    try {
+      await setDoc(doc(collection(db, "branch_visits")), withWorkspace(workspaceId, {
+        region: profile.region || "",
+        branchId: branch.id,
+        branch: branch.name,
+        visitDate: visitForm.visitDate,
+        visitTime: visitForm.visitTime,
+        purpose: visitForm.purpose.trim(),
+        status: "SCHEDULED",
+        scheduledBy: (profile.displayName || user.email || "Regional administration").slice(0, 120),
+        createdBy: user.uid,
+        createdAt: serverTimestamp(),
+      }));
+      setVisitForm((current) => ({ ...current, purpose: "" }));
+      setVisitNotice(`Regional visit scheduled for ${branch.name}. The branch will see an in-app alert.`);
+    } catch (saveError) {
+      setVisitError(`Could not schedule the branch visit: ${saveError.message}`);
+    } finally {
+      setVisitSaving(false);
+    }
+  }
+
   return (
     <>
       <section className="welcome-row members-welcome">
@@ -232,6 +372,72 @@ export default function VisitorsPage({ db, user, profile, workspaceId = "", sett
       </section>
       {error && <div className="notice-error" role="alert">{error}</div>}
       {notice && <div className="team-success visitor-notice" role="status">{notice}</div>}
+      {regionalAccess && (
+        <section className="branch-visits-workspace">
+          <section className="panel branch-visit-schedule-panel">
+            <div className="panel-heading management-heading">
+              <div className="management-title-wrap">
+                <div className="management-heading-icon"><CalendarDays size={17} /></div>
+                <div><h2>Schedule a branch visit</h2><p>Notify a Branch workspace of an upcoming Regional executive visit.</p></div>
+              </div>
+            </div>
+            {canWrite ? (
+              <form className="management-form" onSubmit={scheduleBranchVisit}>
+                <div className="form-grid two">
+                  <Field label="Branch" required>
+                    <select value={visitForm.branchId} onChange={(event) => setVisitForm((current) => ({ ...current, branchId: event.target.value }))} required>
+                      <option value="">Select a branch</option>
+                      {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Visit purpose" required>
+                    <input value={visitForm.purpose} maxLength={200} placeholder="e.g. Regional quarterly review" onChange={(event) => setVisitForm((current) => ({ ...current, purpose: event.target.value }))} required />
+                  </Field>
+                </div>
+                <div className="form-grid two">
+                  <Field label="Visit date" required>
+                    <input type="date" min={todayString()} value={visitForm.visitDate} onChange={(event) => setVisitForm((current) => ({ ...current, visitDate: event.target.value }))} required />
+                  </Field>
+                  <Field label="Visit time" required>
+                    <input type="time" value={visitForm.visitTime} onChange={(event) => setVisitForm((current) => ({ ...current, visitTime: event.target.value }))} required />
+                  </Field>
+                </div>
+                {branchesError && <div className="notice-error" role="alert">{branchesError}</div>}
+                {visitError && <div className="notice-error" role="alert">{visitError}</div>}
+                {visitNotice && <div className="team-success" role="status">{visitNotice}</div>}
+                <div className="team-form-actions">
+                  <button className="button button-primary" disabled={visitSaving || branchesLoading || !branches.length}>
+                    <Plus size={15} /> {visitSaving ? "Scheduling…" : "Schedule branch visit"}
+                  </button>
+                  {!branches.length && <span className="form-hint">{branchesLoading ? "Loading registered branches…" : "Add a branch before scheduling a visit."}</span>}
+                </div>
+              </form>
+            ) : <div className="management-empty">Your Regional role can view visit schedules but cannot create them.</div>}
+          </section>
+          <section className="panel branch-visit-schedule-list">
+            <div className="panel-heading management-heading">
+              <div className="management-title-wrap">
+                <div className="management-heading-icon"><MapPin size={17} /></div>
+                <div><h2>Upcoming branch visits</h2><p>Schedules visible to their assigned Branch accounts.</p></div>
+              </div>
+            </div>
+            {branchVisitsError ? <div className="notice-error" role="alert">{branchVisitsError}</div> :
+              <UpcomingVisitList visits={branchVisits} loading={branchVisitsLoading} />}
+          </section>
+        </section>
+      )}
+      {!regionalAccess && branchScoped && (
+        <section className="panel branch-visit-schedule-list" aria-label="Regional visits for this branch">
+          <div className="panel-heading management-heading">
+            <div className="management-title-wrap">
+              <div className="management-heading-icon"><CalendarDays size={17} /></div>
+              <div><h2>Regional visits</h2><p>Upcoming visits scheduled for {profile.branch || "your branch"}.</p></div>
+            </div>
+          </div>
+          {branchVisitsError ? <div className="notice-error" role="alert">{branchVisitsError}</div> :
+            <UpcomingVisitList visits={branchVisits} loading={branchVisitsLoading} branchName={profile.branch} />}
+        </section>
+      )}
       <section className="visitor-pipeline" aria-label="Visitor follow-up pipeline">
         {VISITOR_STATUSES.map((status) => (
           <button

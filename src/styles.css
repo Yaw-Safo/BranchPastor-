@@ -1459,27 +1459,27 @@ h1, h2, p { margin-top: 0; }
 }
 
 /* Shared role-platform theme */
-.app-shell { --canvas: #f6f7f2; --line: #e5e9df; --green: #2c7650; --green-dark: #205f40; --green-soft: #e9f2e8; }
-.app-shell .sidebar { background: linear-gradient(165deg, #153c31 0%, #194b38 58%, #203e35 100%); box-shadow: 10px 0 35px #173b2b18; }
+.app-shell { --canvas: #f4f7fc; --line: #e1e8f2; --green: #205ca4; --green-dark: #17467f; --green-soft: #eaf2fc; }
+.app-shell .sidebar { background: linear-gradient(165deg, #102b50 0%, #173d6d 58%, #1e528b 100%); box-shadow: 10px 0 35px #102b5018; }
 .app-shell .church-switcher { background: #ffffff0c; border-color: #ffffff20; }
-.app-shell .church-avatar { background: linear-gradient(135deg, #cfe9c9, #e5d9af); color: #244c37; }
-.app-shell .nav-heading { color: #a6c1ac; }
+.app-shell .church-avatar { background: linear-gradient(135deg, #fff1b8, #ffffff); color: #17467f; }
+.app-shell .nav-heading { color: #b8cce8; }
 .app-shell .nav-heading-spaced { margin: 19px 0 5px 9px; }
 .app-shell .main-nav { gap: 3px; }
 .app-shell .nav-item { border-radius: 10px; }
-.app-shell .nav-item.active { background: linear-gradient(115deg, #43815a, #55845c); box-shadow: 0 7px 18px #0d241c42; }
-.app-shell .main-content { background: radial-gradient(ellipse at 94% 0, #eaf0df 0, transparent 27%), var(--canvas); }
-.app-shell .topbar { border-color: #e5e9df; box-shadow: 0 4px 18px #243b2d08; }
-.app-shell .secure-label { color: #39744c; }
+.app-shell .nav-item.active { background: linear-gradient(115deg, #1e5b9e, #347fc1); box-shadow: 0 7px 18px #0d244042; }
+.app-shell .main-content { background: radial-gradient(ellipse at 94% 0, #e8f0fb 0, transparent 27%), var(--canvas); }
+.app-shell .topbar { border-color: #e1e8f2; box-shadow: 0 4px 18px #17304b08; }
+.app-shell .secure-label { color: #205ca4; }
 .app-shell .page-wrap { padding-top: 29px; }
-.app-shell .welcome-row { background: radial-gradient(circle at 92% 0, #e5edcf 0, transparent 35%), linear-gradient(120deg, #fff 0%, #fbfcf5 62%, #f6f7ed 100%); border-color: #e6e9db; box-shadow: 0 12px 30px #293d2710; }
-.app-shell .welcome-row .eyebrow { background: #edf3e3; color: #426c48; }
-.app-shell .welcome-row h1 { color: #203b2c; }
-.app-shell .panel { border-color: #e5e9df; box-shadow: 0 12px 30px #293d270a; }
-.app-shell .button-primary { background: linear-gradient(115deg, #2e704b, #438157); box-shadow: 0 7px 16px #28634224; }
-.app-shell .button-primary:hover:not(:disabled) { background: linear-gradient(115deg, #205c3c, #326d47); }
-.app-shell .quick-action-card { border-color: #e5e9df; }
-.app-shell .quick-action-card:hover:not(:disabled) { border-color: #bbd2b8; }
+.app-shell .welcome-row { background: radial-gradient(circle at 92% 0, #fff4ca 0, transparent 35%), linear-gradient(120deg, #fff 0%, #f8fbff 62%, #edf4fc 100%); border-color: #dce7f4; box-shadow: 0 12px 30px #17385c10; }
+.app-shell .welcome-row .eyebrow { background: #eaf2fc; color: #205ca4; }
+.app-shell .welcome-row h1 { color: #163b68; }
+.app-shell .panel { border-color: #e1e8f2; box-shadow: 0 12px 30px #17385c0a; }
+.app-shell .button-primary { background: linear-gradient(115deg, #1b5597, #347fc1); box-shadow: 0 7px 16px #1b559724; }
+.app-shell .button-primary:hover:not(:disabled) { background: linear-gradient(115deg, #17467f, #286ca8); }
+.app-shell .quick-action-card { border-color: #e1e8f2; }
+.app-shell .quick-action-card:hover:not(:disabled) { border-color: #b8cde5; }
 .app-shell .quick-actions-grid { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
 
 .fundraising-create-panel, .fundraising-campaign-panel, .fundraising-member-panel { padding: 21px; }
@@ -1565,3 +1565,263 @@ h1, h2, p { margin-top: 0; }
   .fundraising-payment-form { grid-template-columns: 1fr; }
   .fundraising-payment-form > div:first-child, .fundraising-payment-form .form-error { grid-column: auto; }
 }
+
+/* Dashboard church palette: blue, yellow, red, and white. */
+.dashboard-page .welcome-row {
+  background: radial-gradient(circle at 92% 8%, #fff2bf 0, transparent 30%), linear-gradient(115deg, #fff 0%, #f7faff 65%, #edf4fc 100%);
+  border-color: #d8e5f3;
+  box-shadow: 0 16px 36px #183d6810;
+  min-height: 145px;
+  padding: 25px 27px;
+}
+.dashboard-page .welcome-row::before {
+  background: linear-gradient(90deg, #205ca4 0 62%, #f0c541 62% 82%, #c93740 82%);
+  content: "";
+  height: 4px;
+  inset: 0 0 auto;
+  position: absolute;
+}
+.dashboard-page .welcome-row::after { background: radial-gradient(circle, #edc84630 0, #c9374010 45%, transparent 72%); }
+.dashboard-page .welcome-row .eyebrow { background: #e8f1fc; color: #205ca4; }
+.dashboard-page .welcome-row h1 { color: #163b68; font-size: 30px; }
+.dashboard-page .wave { color: #d33d45; }
+.dashboard-page .quick-actions-section { margin: 0 0 19px; }
+.dashboard-page .quick-actions-heading h2 { color: #173e6b; font-size: 14px; }
+.dashboard-page .quick-actions-heading p { color: #73849a; font-size: 10px; }
+.dashboard-page .quick-actions-grid { gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.quick-action-card-yellow { background: linear-gradient(125deg, #fff, #fff9e6); }
+.quick-action-card-red { background: linear-gradient(125deg, #fff, #fff2f2); }
+.quick-action-yellow { background: #fff5d5; color: #a97800; }
+.quick-action-red { background: #ffeded; color: #b73535; }
+.branch-visits-workspace { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin-bottom: 17px; }
+.branch-visit-schedule-panel, .branch-visit-schedule-list, .branch-visit-alert-panel { min-width: 0; padding: 18px; }
+.branch-visit-schedule-list .management-heading { margin-bottom: 14px; }
+.branch-visit-list { display: grid; gap: 9px; }
+.branch-visit-item { align-items: flex-start; background: #f8fbff; border: 1px solid #e4edf6; border-radius: 11px; display: flex; gap: 12px; padding: 12px; }
+.branch-visit-date { align-items: center; background: #eaf2fb; border-radius: 9px; color: #194a7a; display: flex; flex: 0 0 78px; flex-direction: column; font-size: 9px; font-weight: 800; gap: 5px; justify-content: center; min-height: 54px; }
+.branch-visit-details { display: grid; gap: 5px; min-width: 0; }
+.branch-visit-details strong { color: #183c65; font-size: 11px; }
+.branch-visit-details > span { align-items: center; color: #68798d; display: flex; flex-wrap: wrap; font-size: 9px; gap: 4px; }
+.branch-visit-details small { color: #8794a4; font-size: 8px; }
+.branch-visit-alert-panel { border-left: 4px solid #f0c343; }
+.branch-visit-alert-panel .panel-heading > svg { color: #b0820b; }
+.regional-dashboard-overview-grid, .regional-dashboard-lower-grid { grid-template-columns: minmax(0, 1fr); }
+.regional-branch-attendance { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.regional-branch-attendance > .panel { min-width: 0; padding: 18px; }
+.regional-branch-rollcall { border: 1px solid #e7edf4; border-radius: 10px; margin-top: 6px; max-height: 420px; overflow: auto; padding: 0 12px; }
+.regional-branch-rollcall .roster-heading { position: sticky; top: 0; z-index: 1; }
+.regional-branch-rollcall-row { align-items: center; border-top: 1px solid #edf1f5; display: flex; gap: 12px; justify-content: space-between; min-height: 53px; padding: 7px 0; }
+.regional-branch-rollcall-row > span { display: grid; gap: 3px; min-width: 0; }
+.regional-branch-rollcall-row strong { color: #28486b; font-size: 10px; }
+.regional-branch-rollcall-row small { color: #8a98a9; font-size: 8px; }
+.regional-branch-rollcall-row select { background: #fff; border: 1px solid #dce5ee; border-radius: 7px; color: #425a75; font: inherit; font-size: 9px; max-width: 145px; padding: 7px; }
+.regional-attendance-event { border-bottom: 1px solid #edf1f5; padding: 8px 0 12px; }
+.regional-attendance-event:last-child { border-bottom: 0; }
+.regional-attendance-branch-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0 0 39px; }
+.regional-attendance-status { background: #f1f5fa; border-radius: 20px; color: #52677e; font-size: 8px; padding: 5px 8px; }
+.regional-attendance-attended { background: #e9f2fc; color: #1b4d7e; }
+.regional-attendance-absent { background: #fff0ef; color: #a33232; }
+.regional-attendance-excused { background: #fff8dc; color: #826500; }
+@media (max-width: 850px) {
+  .branch-visits-workspace, .regional-branch-attendance { grid-template-columns: 1fr; }
+}
+.dashboard-page .quick-action-card {
+  background: linear-gradient(135deg, #fff, var(--dashboard-action-tint, #f4f8fd));
+  border-color: #e0e8f2;
+  border-radius: 15px;
+  box-shadow: 0 8px 22px #17385c0a;
+  min-height: 78px;
+}
+.dashboard-page .quick-action-card:hover:not(:disabled) {
+  border-color: var(--dashboard-action-border, #b7cce5);
+  box-shadow: 0 14px 28px #17385c15;
+}
+.dashboard-page .quick-action-card-blue { --dashboard-action-tint: #edf4fc; --dashboard-action-border: #9dbade; }
+.dashboard-page .quick-action-card-amber,
+.dashboard-page .quick-action-card-yellow { --dashboard-action-tint: #fff8dc; --dashboard-action-border: #e8cb63; }
+.dashboard-page .quick-action-card-red,
+.dashboard-page .quick-action-card-purple { --dashboard-action-tint: #fff0f0; --dashboard-action-border: #e4a4a8; }
+.dashboard-page .quick-action-blue { background: #e0ecfa; color: #205ca4; }
+.dashboard-page .quick-action-amber,
+.dashboard-page .quick-action-yellow { background: #fff0b7; color: #8b6b07; }
+.dashboard-page .quick-action-red,
+.dashboard-page .quick-action-purple { background: #fbe1e2; color: #bd303b; }
+.dashboard-page .quick-action-arrow { color: #8295ad; }
+.dashboard-page .stat-grid { gap: 14px; margin: 0 0 20px; }
+.dashboard-page .stat-card { border-radius: 17px; min-height: 143px; padding: 19px; }
+.dashboard-page .stat-card-blue { --card-accent: #205ca4; --card-accent-soft: #79a9dc; --card-border: #d7e5f4; --card-tint: #f3f8fe; --card-glow: #205ca414; }
+.dashboard-page .stat-card-amber { --card-accent: #c69a0c; --card-accent-soft: #f2d76e; --card-border: #efe2ab; --card-tint: #fffdf4; --card-glow: #e7c33a20; }
+.dashboard-page .stat-card-red { --card-accent: #c93740; --card-accent-soft: #ed969a; --card-border: #f0d6d8; --card-tint: #fff8f8; --card-glow: #c9374014; }
+.dashboard-page .stat-icon.blue { background: #e3eefb; color: #205ca4; }
+.dashboard-page .stat-icon.amber { background: #fff1b8; color: #916f05; }
+.dashboard-page .stat-icon.red { background: #fbe2e3; color: #c93740; }
+.dashboard-page .overview-grid { gap: 16px; margin-bottom: 19px; }
+.dashboard-page .panel { border-color: #e0e8f2; box-shadow: 0 12px 30px #17385c0a; }
+.dashboard-page .panel-heading h2 { color: #173e6b; }
+.dashboard-page .chart-panel-modern::before { background: linear-gradient(180deg, #edf4fc, transparent); }
+.dashboard-page .chart-heading-icon,
+.dashboard-page .chart-heading-green,
+.dashboard-page .chart-heading-blue { color: #205ca4; }
+.dashboard-page .chart-heading-green,
+.dashboard-page .chart-heading-blue { background: linear-gradient(145deg, #e2edfb, #fff); }
+.dashboard-page .chart-legend span { background: #f7f9fc; border-color: #e5ebf3; color: #63748a; }
+.dashboard-page .chart-rate-pill { background: #eaf2fc; border-color: #d6e3f3; color: #205ca4; }
+.dashboard-page .chart-summary-chip { background: #fafbfd; border-color: #e5ebf3; }
+.dashboard-page .chart-summary-chip strong { color: #173e6b; }
+.dashboard-page .chart-summary-green,
+.dashboard-page .chart-summary-blue { background: linear-gradient(135deg, #edf4fc, #fff); border-color: #d8e5f3; }
+.dashboard-page .chart-summary-amber { background: linear-gradient(135deg, #fff9df, #fff); border-color: #f0e3ad; }
+.dashboard-page .chart-summary-red { background: linear-gradient(135deg, #fff0f0, #fff); border-color: #f0d5d7; }
+.dashboard-page .legend-income,
+.dashboard-page .income-bar { background: #2869ad; }
+.dashboard-page .legend-expenses,
+.dashboard-page .expenses-bar { background: #c93740; }
+.dashboard-page .attendance-bar-track { background: #edf2f8; }
+.dashboard-page .attendance-bar-track > span { background: linear-gradient(180deg, #4b8bcc, #205ca4); }
+.dashboard-page .attendance-value { color: #205ca4; font-weight: 700; }
+.dashboard-page .birthday-avatar { background: #fff2bf; color: #8c6d0b; }
+.dashboard-page .birthday-countdown { color: #bd303b; font-weight: 700; }
+.dashboard-page .birthday-row { border-color: #e9edf3; }
+.dashboard-page .member-status-pill { background: #eaf2fc; color: #205ca4; }
+.dashboard-page .school-monogram.mono-0 { background: #e4eefb; color: #205ca4; }
+.dashboard-page .school-monogram.mono-1 { background: #fff2bf; color: #8c6d0b; }
+.dashboard-page .school-monogram.mono-2 { background: #fbe2e3; color: #bd303b; }
+.dashboard-page .school-monogram.mono-3 { background: #f1f5fa; color: #536b86; }
+.dashboard-page .text-button { color: #205ca4; }
+.dashboard-page .text-button:hover,
+.dashboard-page .member-highlight-row:hover .member-highlight-info strong { color: #bd303b; }
+.dashboard-page .member-breakdown-track span { background: linear-gradient(90deg, #205ca4, #73a4d8); }
+.dashboard-page .member-baptism-progress span { background: linear-gradient(90deg, #205ca4, #f0c541); }
+.dashboard-page .member-highlight-attendance strong { color: #205ca4; }
+.dashboard-page .absentee-search:focus-within { border-color: #4c84bd; box-shadow: 0 0 0 3px #205ca41a; }
+.dashboard-page .absentee-tool-button:hover { background: #edf4fc; border-color: #b8cde5; color: #205ca4; }
+.dashboard-page .absentee-action { background: #edf4fc; border-color: #d9e6f4; color: #205ca4; }
+.dashboard-page .absentee-action:hover { background: #dfeafa; border-color: #b8cde5; }
+.dashboard-page .risk-recent { background: #eaf2fc; color: #205ca4; }
+.dashboard-page .risk-watch { background: #fff5cf; color: #866605; }
+.dashboard-page .risk-high { background: #fff0d0; color: #846107; }
+.dashboard-page .risk-critical { background: #fbe2e3; color: #bd303b; }
+.dashboard-page .avatar-green { background: #e4eefb; color: #205ca4; }
+
+@media (max-width: 1050px) {
+  .dashboard-page .quick-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .dashboard-page .welcome-row { min-height: auto; padding: 21px 18px; }
+  .dashboard-page .quick-actions-grid { grid-template-columns: 1fr; }
+  .dashboard-page .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.branch-management-grid-readonly { grid-template-columns: minmax(0, 1fr); }
+
+.app-shell .branch-stat-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); margin-bottom: 17px; }
+.app-shell .branch-stat-card { background: linear-gradient(145deg, #fff, #f7faff); border: 1px solid #dfe8f3; border-radius: 14px; box-shadow: 0 8px 22px #17385c08; display: grid; gap: 8px; min-width: 0; padding: 15px 16px; }
+.app-shell .branch-stat-card > span { color: #788ba3; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.app-shell .branch-stat-card > strong { color: #173e6b; font: 800 19px Manrope, sans-serif; overflow-wrap: anywhere; }
+.app-shell .branch-stat-card > small { color: #8795a8; font-size: 8px; line-height: 1.5; }
+.app-shell .branch-stat-blue { border-top: 3px solid #347fc1; }
+.app-shell .branch-stat-yellow,
+.app-shell .branch-stat-amber { background: linear-gradient(145deg, #fff, #fffbed); border-color: #eee4b9; border-top: 3px solid #e2bf37; }
+.app-shell .branch-stat-yellow > strong,
+.app-shell .branch-stat-amber > strong { color: #816813; }
+.app-shell .region-network-panel,
+.app-shell .branch-form-panel,
+.app-shell .branch-list-panel { min-width: 0; padding: 19px; }
+.app-shell .region-network-panel { margin-bottom: 18px; }
+.app-shell .region-network-count { background: #eaf2fc; border-radius: 99px; color: #205ca4; font-size: 9px; font-weight: 800; padding: 7px 10px; }
+.app-shell .region-card-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+.app-shell .region-card { align-items: flex-start; background: linear-gradient(145deg, #fff, #f7faff); border: 1px solid #e1e8f2; border-radius: 12px; color: #657991; cursor: pointer; display: grid; gap: 7px; min-height: 104px; padding: 12px; text-align: left; transition: border-color .16s, box-shadow .16s, transform .16s; }
+.app-shell .region-card:hover { border-color: #9dbade; box-shadow: 0 8px 18px #17385c10; transform: translateY(-1px); }
+.app-shell .region-card:focus-visible { outline: 3px solid #205ca433; outline-offset: 2px; }
+.app-shell .region-card-active { background: linear-gradient(145deg, #edf4fc, #fff); border-color: #7da6d2; box-shadow: inset 0 0 0 1px #7da6d2; }
+.app-shell .region-card-icon { align-items: center; background: #e5eef9; border-radius: 8px; color: #205ca4; display: flex; height: 28px; justify-content: center; width: 28px; }
+.app-shell .region-card strong { color: #23466f; font-size: 10px; }
+.app-shell .region-card > span:not(.region-card-icon),
+.app-shell .region-card small { color: #8392a5; font-size: 8px; }
+.app-shell .branch-workspace-heading { align-items: end; display: flex; gap: 14px; justify-content: space-between; margin: 21px 0 12px; }
+.app-shell .branch-workspace-heading h2 { color: #173e6b; font: 800 16px Manrope, sans-serif; margin: 6px 0 4px; }
+.app-shell .branch-workspace-heading p { color: #7d8da2; font-size: 9px; margin: 0; }
+.app-shell .branch-region-select { align-items: center; display: flex; gap: 9px; }
+.app-shell .branch-region-select > span { color: #7d8da2; font-size: 9px; font-weight: 700; }
+.app-shell .branch-management-grid { grid-template-columns: minmax(0, .85fr) minmax(0, 1.4fr); }
+.app-shell .branch-management-grid-readonly { grid-template-columns: minmax(0, 1fr); }
+.app-shell .branch-bulk-panel { border-top: 1px solid #e7edf5; margin-top: 17px; padding-top: 14px; }
+.app-shell .branch-bulk-panel summary { color: #205ca4; cursor: pointer; font-size: 9px; font-weight: 700; }
+.app-shell .branch-bulk-form { margin-top: 12px; }
+.app-shell .branch-bulk-form textarea { border: 1px solid #dfe7f1; border-radius: 9px; color: #344b66; font: inherit; font-size: 10px; padding: 10px; resize: vertical; }
+.app-shell .branch-list { display: grid; gap: 8px; }
+.app-shell .branch-row { align-items: center; background: linear-gradient(100deg, #f7faff, #fff); border: 1px solid #e6edf5; border-radius: 11px; display: flex; gap: 10px; min-width: 0; padding: 10px; }
+.app-shell .branch-row-icon { align-items: center; background: #eaf2fc; border-radius: 9px; color: #205ca4; display: flex; flex: 0 0 32px; height: 32px; justify-content: center; }
+.app-shell .branch-row-info { flex: 1; min-width: 0; }
+.app-shell .branch-row-info strong { color: #23466f; display: block; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .branch-row-info > span { color: #8492a4; display: block; font-size: 8px; margin-top: 4px; }
+.app-shell .branch-members-button,
+.app-shell .branch-delete-button { align-items: center; border-radius: 8px; cursor: pointer; display: inline-flex; flex: 0 0 auto; gap: 5px; justify-content: center; min-height: 31px; transition: background .16s, border-color .16s; }
+.app-shell .branch-members-button { background: #edf4fc; border: 1px solid #d8e5f3; color: #205ca4; font-size: 8px; font-weight: 700; padding: 0 9px; }
+.app-shell .branch-members-button:hover { background: #e1ecf9; border-color: #b8cde5; }
+.app-shell .branch-delete-button { background: #fff; border: 1px solid #f0d6d8; color: #bd303b; width: 32px; }
+.app-shell .branch-delete-button:hover:not(:disabled) { background: #fff0f0; }
+.app-shell .branch-delete-button:disabled { cursor: wait; opacity: .5; }
+.app-shell .branch-unlisted { background: #fff9e3; border: 1px solid #efe2ab; border-radius: 11px; margin-top: 14px; padding: 12px; }
+.app-shell .branch-unlisted h3 { color: #795f10; font-size: 10px; margin: 0 0 5px; }
+.app-shell .branch-unlisted p { color: #8f8051; font-size: 8px; margin: 0 0 9px; }
+.app-shell .branch-unlisted-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.app-shell .branch-unlisted-list button { align-items: center; background: #fff; border: 1px solid #e9d989; border-radius: 7px; color: #806610; cursor: pointer; display: inline-flex; font-size: 8px; gap: 4px; padding: 6px 8px; }
+.app-shell .branch-unlisted-list button:disabled { cursor: wait; opacity: .55; }
+.app-shell .branch-branch-only-card { align-items: center; display: flex; gap: 15px; padding: 20px; }
+.app-shell .branch-branch-only-icon { align-items: center; background: #eaf2fc; border-radius: 12px; color: #205ca4; display: flex; flex: 0 0 48px; height: 48px; justify-content: center; }
+.app-shell .branch-branch-only-card > div:nth-child(2) { flex: 1; min-width: 0; }
+.app-shell .branch-branch-only-card h2 { color: #173e6b; font: 800 15px Manrope, sans-serif; margin: 7px 0 5px; }
+.app-shell .branch-branch-only-card p { color: #7d8da2; font-size: 9px; line-height: 1.6; margin: 0; }
+
+@media (max-width: 850px) {
+  .app-shell .branch-management-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .app-shell .branch-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-shell .region-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-shell .branch-workspace-heading { align-items: flex-start; flex-direction: column; }
+  .app-shell .branch-region-select { align-items: flex-start; flex-direction: column; width: 100%; }
+  .app-shell .branch-region-select .select-menu { width: 100%; }
+  .app-shell .branch-row { flex-wrap: wrap; }
+  .app-shell .branch-row-info { flex-basis: calc(100% - 48px); }
+  .app-shell .branch-branch-only-card { align-items: flex-start; flex-wrap: wrap; }
+  .app-shell .branch-branch-only-card > .button { width: 100%; }
+}
+
+.app-shell .fundraising-target-card { background: linear-gradient(150deg, #fff, #f7faff); border-color: #dfe8f3; }
+.app-shell .fundraising-group-heading strong,
+.app-shell .fundraising-campaign-copy strong,
+.app-shell .fundraising-detail-heading h2 { color: #23466f; }
+.app-shell .fundraising-group-heading small,
+.app-shell .fundraising-campaign-copy small,
+.app-shell .fundraising-detail-heading p { color: #8292a5; }
+.app-shell .fundraising-amount-input { border-color: #dfe7f1; }
+.app-shell .fundraising-amount-input > span { color: #205ca4; }
+.app-shell .fundraising-share-preview,
+.app-shell .fundraising-detail-heading .eyebrow { color: #205ca4; }
+.app-shell .fundraising-form-footer { border-color: #e5ebf3; color: #8292a5; }
+.app-shell .fundraising-count,
+.app-shell .fundraising-campaign-icon,
+.app-shell .fundraising-group-icon { background: #eaf2fc; color: #205ca4; }
+.app-shell .fundraising-campaign-option { border-color: #e3eaf3; }
+.app-shell .fundraising-campaign-option:hover,
+.app-shell .fundraising-campaign-option.selected { background: #f1f6fc; border-color: #abc4e1; }
+.app-shell .fundraising-status.active { background: #eaf2fc; color: #205ca4; }
+.app-shell .fundraising-group-card { background: linear-gradient(150deg, #fff, #f8fbff); }
+.app-shell .fundraising-group-card-top,
+.app-shell .fundraising-group-metrics { color: #73869d; }
+.app-shell .fundraising-group-target,
+.app-shell .fundraising-group-metrics strong { color: #23466f; }
+.app-shell .fundraising-group-metrics { border-color: #e7edf5; }
+.app-shell .fundraising-group-progress { background: #e9eff7; }
+.app-shell .fundraising-group-progress span { background: linear-gradient(90deg, #205ca4, #6da0d6); }
+.app-shell .fundraising-group-footer { color: #73869d; }
+.app-shell .fundraising-group-footer span:last-child { color: #205ca4; }
+.app-shell .fundraising-paid { color: #205ca4 !important; }
+.app-shell .fundraising-record-button { background: #fff8dc; border-color: #efe1a5; color: #85670a; }
+.app-shell .fundraising-record-button:hover:not(:disabled) { background: #fff1bd; }
+.app-shell .fundraising-payment-form { background: #f7faff; border-color: #e1e8f2; }
+.app-shell .fundraising-payment-form > div:first-child strong { color: #23466f; }
+.app-shell .fundraising-payment-form > div:first-child span,
+.app-shell .fundraising-payment-form .field > span { color: #8292a5; }
+.app-shell .fundraising-empty-note { color: #8292a5; }
