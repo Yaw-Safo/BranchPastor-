@@ -12,6 +12,7 @@ import {
   CircleDollarSign,
   HandCoins,
   Plus,
+  Search,
   TrendingUp,
 } from "lucide-react";
 import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
@@ -23,7 +24,14 @@ const WRITE_ROLES = new Set([
   "education_coordinator",
   "data_entry_officer",
 ]);
-const EVENT_MARKS = ["present", "absent", "excused"];
+const EVENT_MARKS = ["present", "late", "absent", "excused"];
+const ATTENDANCE_STATUSES = [
+  { value: "present", label: "Present" },
+  { value: "late", label: "Late" },
+  { value: "absent", label: "Absent" },
+  { value: "excused", label: "Excused" },
+];
+const MINISTRIES = ["Children", "Men", "Teens", "Women", "Youth"];
 const FINANCE_PAYMENT_METHODS = ["Cash", "Mobile money", "Bank transfer", "Other"];
 const TRANSACTION_TYPES = [
   { value: "welfare_contribution", label: "Welfare contribution", direction: "income" },
@@ -110,6 +118,35 @@ function getMemberName(member) {
     .join(" ");
 }
 
+function getMemberAge(member) {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(member.dateOfBirth || "");
+  if (!parts) return null;
+  const birthDate = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]));
+  if (
+    birthDate.getFullYear() !== Number(parts[1]) ||
+    birthDate.getMonth() !== Number(parts[2]) - 1 ||
+    birthDate.getDate() !== Number(parts[3])
+  ) return null;
+  const today = new Date();
+  let age = today.getFullYear() - birthDate.getFullYear();
+  if (
+    today.getMonth() < birthDate.getMonth() ||
+    (today.getMonth() === birthDate.getMonth() && today.getDate() < birthDate.getDate())
+  ) age -= 1;
+  return age >= 0 ? age : null;
+}
+
+function matchesMinistry(member, ministry) {
+  if (!ministry) return true;
+  const age = getMemberAge(member);
+  if (ministry === "Children") return age !== null && age >= 1 && age <= 17;
+  if (ministry === "Teens") return age !== null && age >= 13 && age <= 19;
+  if (ministry === "Youth") return age !== null && age >= 18 && age <= 30;
+  if (ministry === "Men") return member.gender === "Male" && age !== null && age >= 18;
+  if (ministry === "Women") return member.gender === "Female" && age !== null && age >= 18;
+  return true;
+}
+
 function Field({ label, required, children }) {
   return (
     <label className="field">
@@ -142,6 +179,9 @@ export default function ChurchManagement({
   const [eventName, setEventName] = useState("");
   const [eventDate, setEventDate] = useState(localDate);
   const [marks, setMarks] = useState({});
+  const [attendanceSearch, setAttendanceSearch] = useState("");
+  const [attendanceMinistry, setAttendanceMinistry] = useState("");
+  const [attendanceSpecialGroup, setAttendanceSpecialGroup] = useState("");
   const [attendancePeriod, setAttendancePeriod] = useState("month");
   const [customAttendanceFrom, setCustomAttendanceFrom] = useState(() => `${localDate().slice(0, 8)}01`);
   const [customAttendanceTo, setCustomAttendanceTo] = useState(localDate);
@@ -211,6 +251,23 @@ export default function ChurchManagement({
     () => new Map(members.map((member) => [member.id, member])),
     [members],
   );
+  const attendanceRosterMembers = useMemo(
+    () => members.filter((member) => member.membershipStatus !== "Left")
+      .sort((left, right) => getMemberName(left).localeCompare(getMemberName(right))),
+    [members],
+  );
+  const attendanceSpecialGroups = useMemo(
+    () => [...new Set(attendanceRosterMembers.map((member) => member.specialGroup).filter(Boolean))].sort(),
+    [attendanceRosterMembers],
+  );
+  const visibleAttendanceMembers = useMemo(() => {
+    const query = attendanceSearch.trim().toLocaleLowerCase();
+    return attendanceRosterMembers.filter((member) =>
+      (!query || `${getMemberName(member)} ${member.memberId || ""}`.toLocaleLowerCase().includes(query)) &&
+      matchesMinistry(member, attendanceMinistry) &&
+      (!attendanceSpecialGroup || member.specialGroup === attendanceSpecialGroup),
+    );
+  }, [attendanceRosterMembers, attendanceSearch, attendanceMinistry, attendanceSpecialGroup]);
   const sortedEvents = useMemo(
     () => [...attendanceEvents].sort((a, b) => b.date.localeCompare(a.date)),
     [attendanceEvents],
@@ -235,19 +292,20 @@ export default function ChurchManagement({
         if (!EVENT_MARKS.includes(status)) continue;
         result.marked += 1;
         if (status === "present") result.present += 1;
+        if (status === "late") result.late += 1;
         if (status === "absent") result.absent += 1;
         if (status === "excused") result.excused += 1;
       }
       return result;
-    }, { present: 0, absent: 0, excused: 0, marked: 0 });
+    }, { present: 0, late: 0, absent: 0, excused: 0, marked: 0 });
     return {
       ...totals,
       sessions: filteredAttendanceEvents.length,
       averagePresent: filteredAttendanceEvents.length
-        ? Math.round(totals.present / filteredAttendanceEvents.length)
+        ? Math.round((totals.present + totals.late) / filteredAttendanceEvents.length)
         : 0,
       attendanceRate: totals.marked
-        ? Math.round((totals.present / totals.marked) * 100)
+        ? Math.round(((totals.present + totals.late) / totals.marked) * 100)
         : 0,
     };
   }, [filteredAttendanceEvents]);
@@ -318,13 +376,13 @@ export default function ChurchManagement({
   }, [filteredFinance, previousFinanceRecords]);
 
   const performance = useMemo(() => members.map((member) => {
-    const present = attendanceEvents.reduce((count, event) =>
-      count + (event.memberMarks?.[member.id] === "present" ? 1 : 0), 0);
+    const attended = attendanceEvents.reduce((count, event) =>
+      count + (["present", "late"].includes(event.memberMarks?.[member.id]) ? 1 : 0), 0);
     const recorded = attendanceEvents.reduce((count, event) =>
       count + (EVENT_MARKS.includes(event.memberMarks?.[member.id]) ? 1 : 0), 0);
     return {
       member,
-      attendancePercent: recorded ? Math.round((present / recorded) * 100) : null,
+      attendancePercent: recorded ? Math.round((attended / recorded) * 100) : null,
       eventsRecorded: recorded,
     };
   }).sort((a, b) => (a.member.surname || "").localeCompare(b.member.surname || "")), [
@@ -339,13 +397,13 @@ export default function ChurchManagement({
       setFormError("Enter an event name and date.");
       return;
     }
-    if (!members.length) {
+    if (!attendanceRosterMembers.length) {
       setFormError("Add members before recording attendance.");
       return;
     }
-    const unmarked = members.filter((member) => !EVENT_MARKS.includes(marks[member.id]));
+    const unmarked = attendanceRosterMembers.filter((member) => !EVENT_MARKS.includes(marks[member.id]));
     if (unmarked.length) {
-      setFormError(`Mark attendance for every member. ${unmarked.length} still need a status.`);
+      setFormError(`Mark attendance for every member not marked Left. ${unmarked.length} still need a status. Use the filters to find them.`);
       return;
     }
     if (attendanceEvents.some((record) =>
@@ -363,7 +421,7 @@ export default function ChurchManagement({
       await setDoc(eventRef, {
         eventName: cleanName,
         date: eventDate,
-        memberMarks: Object.fromEntries(members.map((member) => [member.id, marks[member.id]])),
+        memberMarks: Object.fromEntries(attendanceRosterMembers.map((member) => [member.id, marks[member.id]])),
         recordedBy: user.uid,
         createdAt: serverTimestamp(),
       });
@@ -371,17 +429,24 @@ export default function ChurchManagement({
         id: eventRef.id,
         eventName: cleanName,
         date: eventDate,
-        memberMarks: { ...marks },
+        memberMarks: Object.fromEntries(attendanceRosterMembers.map((member) => [member.id, marks[member.id]])),
         recordedBy: user.uid,
       }, ...existing]);
       setEventName("");
       setMarks({});
-      setNotice(`Attendance recorded for ${members.length} members.`);
+      setNotice(`Attendance recorded for ${attendanceRosterMembers.length} members.`);
     } catch (error) {
       setFormError(`Could not record attendance: ${error.message}`);
     } finally {
       setSaving(false);
     }
+  }
+
+  function markVisibleMembers(status) {
+    setMarks((current) => ({
+      ...current,
+      ...Object.fromEntries(visibleAttendanceMembers.map((member) => [member.id, status])),
+    }));
   }
 
   async function saveTransaction(event) {
@@ -492,7 +557,7 @@ export default function ChurchManagement({
           </div>
           {attendanceDateRange.valid ? (
             <div className="attendance-summary-grid">
-              <div><strong>{loading ? "…" : attendanceAnalytics.averagePresent}</strong><span>Average present per service</span></div>
+              <div><strong>{loading ? "…" : attendanceAnalytics.averagePresent}</strong><span>Average present / late per service</span></div>
               <div><strong>{loading ? "…" : `${attendanceAnalytics.attendanceRate}%`}</strong><span>Attendance rate</span></div>
               <div><strong>{loading ? "…" : attendanceAnalytics.present}</strong><span>Present marks</span></div>
               <div><strong>{loading ? "…" : attendanceAnalytics.absent}</strong><span>Absent marks</span></div>
@@ -500,11 +565,11 @@ export default function ChurchManagement({
           ) : <p className="attendance-range-error">The start date must be on or before the end date.</p>}
           <div className="attendance-analytics-footer">
             <span>{loading ? "Loading sessions…" : `${attendanceAnalytics.sessions} ${attendanceAnalytics.sessions === 1 ? "session" : "sessions"} in this period`}</span>
-            <span>{attendanceAnalytics.excused} excused marks</span>
+            <span>{attendanceAnalytics.late} late · {attendanceAnalytics.excused} excused marks</span>
           </div>
         </section>
         <div className="management-grid">
-          <section className="panel management-form-panel">
+          <section className="panel management-form-panel attendance-register-panel">
             <ManagementHeading icon={CalendarCheck2} title="Record attendance" detail="Choose a service or activity, then mark each member." />
             {canManageChurchRecords ? (
               <form className="management-form" onSubmit={saveAttendance}>
@@ -519,37 +584,109 @@ export default function ChurchManagement({
                     <input type="date" value={eventDate} onChange={(e) => setEventDate(e.target.value)} required />
                   </Field>
                 </div>
-                <div className="roster-heading"><strong>Member roll</strong><span>{members.length} members</span></div>
-                {members.length ? (
-                  <div className="attendance-roster">
-                    {members.map((member) => (
-                      <label className="attendance-member" key={member.id}>
-                        <span>{getMemberName(member) || "Unnamed member"}<small>{member.category || "Group not assigned"}</small></span>
-                        <select
-                          aria-label={`Attendance status for ${getMemberName(member)}`}
-                          value={marks[member.id] || ""}
-                          onChange={(e) => setMarks((current) => ({ ...current, [member.id]: e.target.value }))}
-                          required
-                        >
-                          <option value="">Choose status</option>
-                          <option value="present">Present</option>
-                          <option value="absent">Absent</option>
-                          <option value="excused">Excused</option>
-                        </select>
-                      </label>
-                    ))}
+                <div className="attendance-register-toolbar">
+                  <label className="attendance-register-search">
+                    <Search size={16} />
+                    <input
+                      type="search"
+                      value={attendanceSearch}
+                      onChange={(event) => setAttendanceSearch(event.target.value)}
+                      placeholder="Search name or ID…"
+                      aria-label="Search attendance members by name or member ID"
+                    />
+                  </label>
+                  <label className="attendance-register-filter">
+                    <span className="sr-only">Filter by ministry</span>
+                    <select value={attendanceMinistry} onChange={(event) => setAttendanceMinistry(event.target.value)}>
+                      <option value="">All Ministries</option>
+                      {MINISTRIES.map((ministry) => <option key={ministry}>{ministry}</option>)}
+                    </select>
+                  </label>
+                  <label className="attendance-register-filter">
+                    <span className="sr-only">Filter by special group</span>
+                    <select value={attendanceSpecialGroup} onChange={(event) => setAttendanceSpecialGroup(event.target.value)}>
+                      <option value="">All Special Groups</option>
+                      {attendanceSpecialGroups.map((group) => <option key={group}>{group}</option>)}
+                    </select>
+                  </label>
+                  <div className="attendance-bulk-actions">
+                    <button
+                      type="button"
+                      className="attendance-bulk-button attendance-bulk-present"
+                      disabled={!visibleAttendanceMembers.length}
+                      onClick={() => markVisibleMembers("present")}
+                    >
+                      Mark visible present
+                    </button>
+                    <button
+                      type="button"
+                      className="attendance-bulk-button attendance-bulk-absent"
+                      disabled={!visibleAttendanceMembers.length}
+                      onClick={() => markVisibleMembers("absent")}
+                    >
+                      Mark visible absent
+                    </button>
                   </div>
-                ) : <SectionEmpty>Add members before recording attendance.</SectionEmpty>}
+                </div>
+                <div className="roster-heading">
+                  <strong>Mark register</strong>
+                  <span>Showing {visibleAttendanceMembers.length} of {attendanceRosterMembers.length} members</span>
+                </div>
+                {attendanceRosterMembers.length ? visibleAttendanceMembers.length ? (
+                  <div className="attendance-roster">
+                    <table className="attendance-register-table">
+                      <thead>
+                        <tr>
+                          <th>MEMBER INFO</th>
+                          {ATTENDANCE_STATUSES.map((status) => <th key={status.value}>{status.label.toUpperCase()}</th>)}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleAttendanceMembers.map((member) => (
+                          <tr key={member.id}>
+                            <td>
+                              <div className="attendance-register-member">
+                                <div className={`member-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>
+                                  {getMemberName(member).split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?"}
+                                </div>
+                                <span>
+                                  <strong>{getMemberName(member) || "Unnamed member"}</strong>
+                                  <small>{member.memberId || "ID not recorded"}</small>
+                                </span>
+                              </div>
+                            </td>
+                            {ATTENDANCE_STATUSES.map((status) => (
+                              <td className={`attendance-status-cell attendance-status-cell-${status.value}`} key={status.value}>
+                                <label className={`attendance-radio attendance-radio-${status.value}`}>
+                                  <input
+                                    type="radio"
+                                    name={`attendance-${member.id}`}
+                                    value={status.value}
+                                    checked={marks[member.id] === status.value}
+                                    aria-label={`${status.label} for ${getMemberName(member)}`}
+                                    onChange={() => setMarks((current) => ({ ...current, [member.id]: status.value }))}
+                                  />
+                                  <span />
+                                </label>
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <SectionEmpty>No members match these filters.</SectionEmpty> :
+                  <SectionEmpty>No current members are available for attendance.</SectionEmpty>}
                 <FormFeedback error={formError} notice={notice} />
                 <div className="team-form-actions">
-                  <button className="button button-primary" disabled={saving || !members.length}>
+                  <button className="button button-primary" disabled={saving || !attendanceRosterMembers.length}>
                     <Plus size={15} /> {saving ? "Saving attendance…" : "Save attendance"}
                   </button>
                 </div>
               </form>
             ) : <SectionEmpty>Your role can view attendance but cannot record it.</SectionEmpty>}
           </section>
-          <section className="panel management-history-panel">
+          <section className="panel management-history-panel attendance-history-panel">
             <ManagementHeading icon={CalendarCheck2} title="Attendance sessions" detail="Sessions matching the selected period and service." />
             {loading ? <div className="table-state">Loading attendance…</div> :
               filteredAttendanceEvents.length ? (
@@ -557,11 +694,12 @@ export default function ChurchManagement({
                   {filteredAttendanceEvents.slice(0, 12).map((record) => {
                     const statuses = Object.values(record.memberMarks || {}).filter((status) => EVENT_MARKS.includes(status));
                     const present = statuses.filter((status) => status === "present").length;
+                    const late = statuses.filter((status) => status === "late").length;
                     return (
                       <article className="history-row" key={record.id}>
                         <div className="history-icon attendance-icon"><CalendarCheck2 size={16} /></div>
-                        <div className="history-details"><strong>{record.eventName}</strong><span>{record.date} · {present} of {statuses.length} present</span></div>
-                        <span className="history-number">{statuses.length ? `${Math.round((present / statuses.length) * 100)}%` : "—"}</span>
+                        <div className="history-details"><strong>{record.eventName}</strong><span>{record.date} · {present} present, {late} late of {statuses.length}</span></div>
+                        <span className="history-number">{statuses.length ? `${Math.round(((present + late) / statuses.length) * 100)}%` : "—"}</span>
                       </article>
                     );
                   })}

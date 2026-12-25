@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { collection, onSnapshot } from "firebase/firestore";
 import { Download, FileText, Printer } from "lucide-react";
+import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
 
 const REPORT_TABS = ["Membership", "Attendance", "Finance", "Visitors", "Follow-up"];
 const FINANCE_ROLES = new Set(["super_admin", "church_admin"]);
@@ -10,15 +11,40 @@ const FOLLOW_UP_ROLES = new Set([
   "education_coordinator",
   "data_entry_officer",
 ]);
-const MARKS = ["present", "absent", "excused"];
+const MARKS = ["present", "late", "absent", "excused"];
 
 function memberName(member) {
   return [member.firstName, member.middleName, member.surname].filter(Boolean).join(" ");
 }
 
 function memberGroup(member) {
+  const age = memberAge(member.dateOfBirth);
+  if (age !== "") {
+    if (age >= 4 && age <= 14) return "Sabbath school";
+    if (age >= 15 && age <= 35) return "YoKA";
+    if (age >= 36) return "Main Stream";
+  }
   if (["Safo class", "Rhoda class", "Samuel class"].includes(member.category)) return "Sabbath school";
-  return member.category === "Mainstream church" ? "Main Stream" : member.category || "Unassigned";
+  if (member.category === "Mainstream church") return "Main Stream";
+  if (member.category?.toLocaleLowerCase() === "yoka") return "YoKA";
+  return member.category || "Unassigned";
+}
+
+function memberAffiliation(member) {
+  const age = memberAge(member.dateOfBirth);
+  if (age >= 15 && age <= 35) {
+    if (["Sabbath school", "Main Stream"].includes(member.churchAffiliation)) {
+      return member.churchAffiliation;
+    }
+    if (["Safo class", "Rhoda class", "Samuel class"].includes(member.sabbathClass)) return "Sabbath school";
+    if (member.category === "Mainstream church" || member.category === "Main Stream") return "Main Stream";
+    return "Unassigned";
+  }
+  if (age >= 4 && age <= 14) return "Sabbath school";
+  if (age >= 36) return "Main Stream";
+  if (["Safo class", "Rhoda class", "Samuel class"].includes(member.category)) return "Sabbath school";
+  if (member.category === "Mainstream church") return "Main Stream";
+  return member.category === "Main Stream" ? "Main Stream" : "Unassigned";
 }
 
 function memberAge(dateOfBirth) {
@@ -31,6 +57,10 @@ function memberAge(dateOfBirth) {
   let age = today.getFullYear() - year;
   if (today.getMonth() + 1 < month || (today.getMonth() + 1 === month && today.getDate() < day)) age -= 1;
   return age >= 0 ? age : "";
+}
+
+function memberDuesGroup(member, duesGroups) {
+  return duesGroups.find((group) => group.id === member.duesGroupId) || null;
 }
 
 function localCreatedDate(member) {
@@ -65,6 +95,7 @@ function exportCsv(columns, rows, tab) {
 export default function ReportsPage({
   db,
   profile,
+  settings = DEFAULT_CHURCH_SETTINGS,
   members,
   attendanceEvents,
   financialRecords,
@@ -121,14 +152,18 @@ export default function ReportsPage({
     if (activeTab === "Membership") {
       return {
         columns: [
-          ["memberId", "Member ID"], ["name", "Member"], ["group", "Church group"],
-          ["gender", "Gender"], ["age", "Age"], ["department", "Department"],
+          ["memberId", "Member ID"], ["name", "Member"], ["group", "Age group"],
+          ["affiliation", "Church affiliation"], ["gender", "Gender"], ["age", "Age"], ["department", "Department"],
+          ["duesGroup", "Dues group"], ["duesLeader", "Group leader"],
           ["status", "Membership status"], ["date", "Registration date"],
         ],
         rows: members.map((member) => ({
           memberId: member.memberId || "",
           name: memberName(member),
           group: memberGroup(member),
+          affiliation: memberAffiliation(member),
+          duesGroup: memberDuesGroup(member, settings.duesGroups)?.name || "Unassigned",
+          duesLeader: memberDuesGroup(member, settings.duesGroups)?.leader || "Unassigned",
           gender: member.gender || "Not recorded",
           age: memberAge(member.dateOfBirth),
           department: member.department || "Not recorded",
@@ -141,21 +176,21 @@ export default function ReportsPage({
       const events = attendanceEvents.filter((event) => rangeFilter(event.date));
       return {
         columns: [
-          ["name", "Member"], ["group", "Church group"], ["present", "Present"],
-          ["absent", "Absent"], ["excused", "Excused"], ["rate", "Attendance rate"],
+          ["name", "Member"], ["group", "Age group"], ["present", "Present"],
+          ["late", "Late"], ["absent", "Absent"], ["excused", "Excused"], ["rate", "Attendance rate"],
         ],
         rows: members.map((member) => {
           const counts = events.reduce((result, event) => {
             const status = event.memberMarks?.[member.id];
             if (MARKS.includes(status)) result[status] += 1;
             return result;
-          }, { present: 0, absent: 0, excused: 0 });
-          const marked = counts.present + counts.absent + counts.excused;
+          }, { present: 0, late: 0, absent: 0, excused: 0 });
+          const marked = counts.present + counts.late + counts.absent + counts.excused;
           return {
             name: memberName(member),
             group: memberGroup(member),
             ...counts,
-            rate: marked ? `${Math.round((counts.present / marked) * 100)}%` : "No attendance",
+            rate: marked ? `${Math.round(((counts.present + counts.late) / marked) * 100)}%` : "No attendance",
           };
         }),
       };
@@ -217,6 +252,7 @@ export default function ReportsPage({
     financialRecords,
     interactions,
     members,
+    settings.duesGroups,
     visitorById,
     visitorRecords,
   ]);

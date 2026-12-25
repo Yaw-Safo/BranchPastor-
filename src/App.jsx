@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   serverTimestamp,
   setDoc,
@@ -30,9 +31,11 @@ import {
   CalendarDays,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   MessageCircle,
   Plus,
+  Pencil,
   Phone,
   Printer,
   Search,
@@ -40,6 +43,7 @@ import {
   ShieldCheck,
   Sparkles,
   TrendingUp,
+  Trash2,
   Users,
   UserPlus,
   UserRoundX,
@@ -52,10 +56,11 @@ import VisitorsPage from "./VisitorsPage.jsx";
 import ChurchSettingsPage from "./ChurchSettingsPage.jsx";
 import ReportsPage from "./ReportsPage.jsx";
 import { DEFAULT_CHURCH_SETTINGS, normalizeChurchSettings } from "./churchSettings.js";
+import { getMembershipActivityStatus } from "../functions/membershipActivity.js";
 
 const CATEGORIES = [
   "Sabbath school",
-  "Yoka",
+  "YoKA",
   "Main Stream",
 ];
 const SABBATH_SCHOOL_CLASSES = [
@@ -79,6 +84,51 @@ const MEMBER_STATUSES = [
   { field: "isStudent", label: "Student" },
   { field: "isWorker", label: "Worker" },
   { field: "isApprentice", label: "Apprentice" },
+];
+const MISSING_FILTER_VALUE = "__not_recorded__";
+const NO_MEMBER_TAGS_FILTER_VALUE = "__no_tags__";
+const EMPTY_MEMBER_FILTERS = {
+  membershipStatus: "",
+  ageGroup: "",
+  ageBracket: "",
+  churchAffiliation: "",
+  sabbathClass: "",
+  duesGroup: "",
+  groupLeader: "",
+  position: "",
+  program: "",
+  educationLevel: "",
+  maritalStatus: "",
+  employmentStatus: "",
+  occupation: "",
+  churchStatus: "",
+  branch: "",
+  department: "",
+  community: "",
+  gender: "",
+  memberTag: "",
+  ageMin: "",
+  ageMax: "",
+};
+const MEMBER_DIRECTORY_FILTER_FIELDS = [
+  { key: "membershipStatus", label: "Membership" },
+  { key: "ageGroup", label: "Age group" },
+  { key: "ageBracket", label: "Age bracket" },
+  { key: "churchAffiliation", label: "Church affiliation" },
+  { key: "sabbathClass", label: "Sabbath class" },
+  { key: "duesGroup", label: "Dues group" },
+  { key: "groupLeader", label: "Group leader" },
+  { key: "position", label: "Position" },
+  { key: "program", label: "Program" },
+  { key: "educationLevel", label: "Education level" },
+  { key: "maritalStatus", label: "Marital status" },
+  { key: "employmentStatus", label: "Employment" },
+  { key: "occupation", label: "Occupation" },
+  { key: "churchStatus", label: "Church status" },
+  { key: "branch", label: "Branch" },
+  { key: "department", label: "Department" },
+  { key: "community", label: "Community" },
+  { key: "gender", label: "Gender" },
 ];
 const WRITABLE_ROLES = new Set([
   "super_admin",
@@ -117,9 +167,9 @@ function getAge(dateOfBirth) {
 }
 
 function getAgeGroup(age) {
-  if (age >= 4 && age <= 16) return "Sabbath school";
-  if (age >= 17 && age <= 29) return "Yoka";
-  if (age >= 30) return "Main Stream";
+  if (age >= 4 && age <= 14) return "Sabbath school";
+  if (age >= 15 && age <= 35) return "YoKA";
+  if (age >= 36) return "Main Stream";
   return "";
 }
 
@@ -128,7 +178,93 @@ function getMemberGroup(member) {
   if (ageGroup) return ageGroup;
   if (SABBATH_SCHOOL_CLASSES.includes(member.category)) return "Sabbath school";
   if (member.category === "Mainstream church") return "Main Stream";
+  if (member.category?.toLocaleLowerCase() === "yoka") return "YoKA";
   return CATEGORIES.includes(member.category) ? member.category : "";
+}
+
+function getMemberAffiliation(member) {
+  const age = getAge(member.dateOfBirth);
+  if (age >= 15 && age <= 35) {
+    if (["Sabbath school", "Main Stream"].includes(member.churchAffiliation)) {
+      return member.churchAffiliation;
+    }
+    if (SABBATH_SCHOOL_CLASSES.includes(member.sabbathClass)) return "Sabbath school";
+    if (member.category === "Mainstream church" || member.category === "Main Stream") return "Main Stream";
+    return "";
+  }
+  const group = getMemberGroup(member);
+  return group === "Sabbath school" || group === "Main Stream" ? group : "";
+}
+
+function isMainStreamMember(member) {
+  return getMemberGroup(member) === "Main Stream" || getMemberAffiliation(member) === "Main Stream";
+}
+
+function getMemberDuesGroup(member, duesGroups = []) {
+  return duesGroups.find((group) => group.id === member.duesGroupId) || null;
+}
+
+function getMemberDirectoryFilterValue(member, field, duesGroups) {
+  switch (field) {
+    case "membershipStatus":
+      return member.membershipStatus || "";
+    case "ageGroup":
+      return getMemberGroup(member) || member.category || "";
+    case "ageBracket": {
+      const age = getAge(member.dateOfBirth);
+      if (age >= 1 && age <= 14) return "children";
+      if (age >= 15 && age <= 35) return "youth";
+      if (age >= 36) return "mainstream";
+      return "";
+    }
+    case "churchAffiliation":
+      return getMemberAffiliation(member);
+    case "sabbathClass":
+      return getMemberSabbathClass(member);
+    case "duesGroup":
+      return getMemberDuesGroup(member, duesGroups)?.id || "";
+    case "groupLeader":
+      return getMemberDuesGroup(member, duesGroups)?.leader || "";
+    case "position":
+    case "program":
+    case "educationLevel":
+    case "maritalStatus":
+    case "employmentStatus":
+    case "occupation":
+    case "churchStatus":
+    case "branch":
+    case "department":
+    case "community":
+    case "gender":
+      return member[field] || "";
+    default:
+      return "";
+  }
+}
+
+function getMemberDirectoryFilterOptions(members, field, duesGroups) {
+  if (field === "ageBracket") {
+    return [
+      { value: "children", label: "Children (1–14)" },
+      { value: "youth", label: "YoKA (15–35)" },
+      { value: "mainstream", label: "Main Stream (36+)" },
+      { value: MISSING_FILTER_VALUE, label: "Not recorded" },
+    ];
+  }
+  let values = members
+    .map((member) => getMemberDirectoryFilterValue(member, field, duesGroups))
+    .filter(Boolean);
+  if (field === "ageGroup") values = [...values, ...CATEGORIES];
+  if (field === "duesGroup") values = [...values, ...duesGroups.map((group) => group.id)];
+  if (field === "groupLeader") values = [...values, ...duesGroups.map((group) => group.leader)];
+  const uniqueValues = [...new Set(values)].sort((left, right) => left.localeCompare(right));
+  return [
+    ...uniqueValues.map((value) => ({
+      value: field === "duesGroup" ? duesGroups.find((group) => group.id === value)?.id || value : value,
+      label: field === "duesGroup" ? duesGroups.find((group) => group.id === value)?.name || "Previously assigned group" : value,
+    })),
+    { value: MISSING_FILTER_VALUE, label: "Not recorded" },
+  ];
 }
 
 function getMemberSabbathClass(member) {
@@ -146,6 +282,52 @@ function parseLocalDate(dateString) {
     date.getDate() !== Number(parts[3])
   ) return null;
   return date;
+}
+
+function localDateKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function getMemberFinanceDateRange(period, selectedDay, customFrom, customTo) {
+  if (period === "all") return { from: "", to: "", valid: true };
+  if (period === "day") {
+    return { from: selectedDay, to: selectedDay, valid: Boolean(parseLocalDate(selectedDay)) };
+  }
+  if (period === "custom") {
+    return {
+      from: customFrom,
+      to: customTo,
+      valid: Boolean(parseLocalDate(customFrom) && parseLocalDate(customTo) && customFrom <= customTo),
+    };
+  }
+  const from = new Date();
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(from);
+  if (period === "week") {
+    from.setDate(from.getDate() - ((from.getDay() + 6) % 7));
+    to.setTime(from.getTime());
+    to.setDate(from.getDate() + 6);
+  } else {
+    from.setDate(1);
+    to.setMonth(to.getMonth() + 1, 0);
+  }
+  return { from: localDateKey(from), to: localDateKey(to), valid: true };
+}
+
+function memberFinanceCategory(record) {
+  const knownCategories = {
+    welfare_contribution: "Welfare contribution",
+    membership_dues: "Membership dues",
+    dues_payment: "Dues payment",
+    other_income: "Other income",
+    expense: "Other expense",
+    welfare_support: "Welfare support paid",
+  };
+  return record.category || knownCategories[record.type] || "Other activity";
+}
+
+function isMemberFinanceExpense(record) {
+  return ["expense", "welfare_support"].includes(record.type);
 }
 
 function daysBetween(start, end) {
@@ -168,10 +350,10 @@ function getAbsenteeRows(members, attendanceEvents) {
 
     for (const event of pastEvents) {
       const mark = event.memberMarks?.[member.id];
-      if (mark === "present" || mark === "excused") {
+      if (mark === "present" || mark === "late" || mark === "excused") {
         consecutiveAbsences = 0;
         firstCurrentAbsenceDate = "";
-        if (mark === "present") lastAttendedDate = event.date;
+        if (mark === "present" || mark === "late") lastAttendedDate = event.date;
       } else if (mark === "absent") {
         if (consecutiveAbsences === 0) firstCurrentAbsenceDate = event.date;
         consecutiveAbsences += 1;
@@ -225,11 +407,22 @@ function getMemberCreatedDate(member) {
 }
 
 function getMemberAttendance(memberId, attendanceEvents) {
-  const markedEvents = attendanceEvents.filter((event) =>
-    ["present", "absent", "excused"].includes(event.memberMarks?.[memberId]),
-  );
+  const today = new Date();
+  const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const windowStart = new Date(today.getFullYear(), today.getMonth() - 6, 1);
+  windowStart.setDate(Math.min(
+    today.getDate(),
+    new Date(windowStart.getFullYear(), windowStart.getMonth() + 1, 0).getDate(),
+  ));
+  const markedEvents = attendanceEvents.filter((event) => {
+    const serviceDate = parseLocalDate(event.date);
+    return serviceDate &&
+      serviceDate >= windowStart &&
+      serviceDate <= todayDate &&
+      ["present", "late", "absent", "excused"].includes(event.memberMarks?.[memberId]);
+  });
   const attendedEvents = markedEvents.filter((event) =>
-    event.memberMarks[memberId] === "present",
+    ["present", "late"].includes(event.memberMarks[memberId]),
   );
   const lastAttendedEvent = attendedEvents.reduce((latest, event) =>
     !latest || event.date > latest.date ? event : latest, null);
@@ -243,7 +436,101 @@ function getMemberAttendance(memberId, attendanceEvents) {
   };
 }
 
-function exportMembersCsv(members) {
+function combineParentLivingStatuses(fatherLiving, motherLiving, legacyStatus = "") {
+  if (fatherLiving === "Yes" && motherLiving === "Yes") return "Yes";
+  if (fatherLiving === "No" || motherLiving === "No") return "No";
+  return legacyStatus === "No" ? "No" : "";
+}
+
+function getParentLivingStatus(contacts, parent) {
+  const field = `${parent}Living`;
+  if (contacts && Object.prototype.hasOwnProperty.call(contacts, field)) {
+    return contacts[field] || "";
+  }
+  return contacts?.parentsLiving === "Yes" ? "Yes" : "";
+}
+
+function parentLivingLabel(status, legacyStatus) {
+  if (status === "Yes") return "Living";
+  if (status === "No") return "Not living";
+  if (legacyStatus === "Yes") return "Living";
+  return "Not recorded";
+}
+
+function ChildRecordsEditor({ children, onChange }) {
+  function updateChild(index, field, value) {
+    onChange(children.map((child, childIndex) =>
+      childIndex === index ? { ...child, [field]: value } : child,
+    ));
+  }
+
+  return (
+    <div className="child-records-editor">
+      {children.map((child, index) => (
+        <div className="child-record-row" key={index}>
+          <label className="field">
+            <span>Child name <b>*</b></span>
+            <input
+              value={child.name}
+              maxLength={120}
+              required
+              onChange={(event) => updateChild(index, "name", event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Date of birth <b>*</b></span>
+            <input
+              type="date"
+              value={child.dateOfBirth}
+              required
+              onChange={(event) => updateChild(index, "dateOfBirth", event.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>Gender <b>*</b></span>
+            <select
+              value={child.gender}
+              required
+              onChange={(event) => updateChild(index, "gender", event.target.value)}
+            >
+              <option value="">Select</option>
+              <option>Female</option>
+              <option>Male</option>
+              <option>Prefer not to say</option>
+            </select>
+          </label>
+          <label className="field">
+            <span>Contact number</span>
+            <input
+              type="tel"
+              value={child.phone}
+              maxLength={30}
+              onChange={(event) => updateChild(index, "phone", event.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="button button-quiet child-remove-button"
+            onClick={() => onChange(children.filter((_, childIndex) => childIndex !== index))}
+            aria-label={`Remove child ${index + 1}`}
+          >
+            <X size={15} /> Remove
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="button button-quiet child-add-button"
+        disabled={children.length >= 10}
+        onClick={() => onChange([...children, { name: "", dateOfBirth: "", gender: "", phone: "" }])}
+      >
+        <Plus size={15} /> Add child
+      </button>
+    </div>
+  );
+}
+
+function exportMembersCsv(members, duesGroups) {
   const columns = [
     ["Member ID", (member) => member.memberId],
     ["Name", memberName],
@@ -252,8 +539,11 @@ function exportMembersCsv(members) {
     ["Age", (member) => getAge(member.dateOfBirth) ?? ""],
     ["Phone", (member) => member.phone],
     ["Email", (member) => member.email],
-    ["Church group", getMemberGroup],
+    ["Age group", getMemberGroup],
+    ["Church affiliation", getMemberAffiliation],
     ["Sabbath school class", getMemberSabbathClass],
+    ["Dues group", (member) => getMemberDuesGroup(member, duesGroups)?.name || ""],
+    ["Group leader", (member) => getMemberDuesGroup(member, duesGroups)?.leader || ""],
     ["Membership status", (member) => member.membershipStatus || "Not recorded"],
     ["Baptism status", (member) => member.baptismStatus || "Not recorded"],
     ["Branch", (member) => member.branch],
@@ -294,7 +584,7 @@ function initials(member) {
 function categoryClass(category) {
   return {
     "Sabbath school": "category-samuel",
-    "Yoka": "category-rhoda",
+    "YoKA": "category-rhoda",
     "Main Stream": "category-mainstream",
   }[category] || "category-legacy";
 }
@@ -335,6 +625,15 @@ function formatGhs(pesewas) {
     style: "currency",
     currency: "GHS",
     maximumFractionDigits: 0,
+  }).format((pesewas || 0) / 100);
+}
+
+function formatGhsAmount(pesewas) {
+  return new Intl.NumberFormat("en-GH", {
+    style: "currency",
+    currency: "GHS",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format((pesewas || 0) / 100);
 }
 
@@ -617,7 +916,7 @@ function AbsenteeMonitoring({ members, attendanceEvents, loading, canExport, onV
       ) : filteredRows.length ? (
         <div className="table-scroll">
           <table className="absentee-table">
-            <thead><tr><th>MEMBER</th><th>GROUP</th><th>CONTACT</th><th>LAST ATTENDED</th><th>DAYS ABSENT</th><th>MISSED SERVICES</th><th>RISK</th><th>ACTION</th></tr></thead>
+            <thead><tr><th>MEMBER</th><th>AGE GROUP</th><th>CONTACT</th><th>LAST ATTENDED</th><th>DAYS ABSENT</th><th>MISSED SERVICES</th><th>RISK</th><th>ACTION</th></tr></thead>
             <tbody>
               {filteredRows.map(({ member, lastAttendedDate, daysAbsent, consecutiveAbsences }) => {
                 const risk = absenteeRisk(daysAbsent);
@@ -655,47 +954,127 @@ function AbsenteeMonitoring({ members, attendanceEvents, loading, canExport, onV
   );
 }
 
-function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
-  const [form, setForm] = useState({
-    firstName: "",
-    middleName: "",
-    surname: "",
-    gender: "",
-    dateOfBirth: "",
-    sabbathClass: "",
-    isStudent: false,
-    isWorker: false,
-    isApprentice: false,
-    phone: "",
-    email: "",
-    community: "",
-    branch: "",
-    department: "",
-    category: "",
-    position: "",
-    otherPosition: "",
-    program: "",
-    educationLevel: "",
-    maritalStatus: "",
-    employmentStatus: "",
-    occupation: "",
-    churchStatus: "",
-    membershipDate: "",
-    membershipStatus: "Active",
-    baptismStatus: "",
-    fatherName: "",
-    fatherPhone: "",
-    motherName: "",
-    motherPhone: "",
-    nextOfKinName: "",
-    nextOfKinRelationship: "",
-    nextOfKinPhone: "",
-    emergencyContactName: "",
-    emergencyContactPhone: "",
+function MemberForm({ onClose, onSave, saving, error, departments = [], duesGroups = [], member = null, privateContacts = null }) {
+  const [form, setForm] = useState(() => {
+    const initialForm = {
+      firstName: "",
+      middleName: "",
+      surname: "",
+      gender: "",
+      dateOfBirth: "",
+      sabbathClass: "",
+      churchAffiliation: "",
+      duesGroupId: "",
+      isStudent: false,
+      isWorker: false,
+      isApprentice: false,
+      phone: "",
+      email: "",
+      community: "",
+      placeOfBirth: "",
+      homeTown: "",
+      region: "",
+      residentialAddress: "",
+      branch: "",
+      department: "",
+      specialGroup: "",
+      category: "",
+      position: "",
+      otherPosition: "",
+      program: "",
+      educationLevel: "",
+      maritalStatus: "",
+      employmentStatus: "",
+      occupation: "",
+      baptismDate: "",
+      baptismPlace: "",
+      baptizedBy: "",
+      isTransferring: false,
+      previousChurchName: "",
+      previousChurchLocation: "",
+      churchStatus: "",
+      membershipDate: "",
+      membershipStatus: member?.membershipStatus || "Inactive",
+      baptismStatus: "",
+      fatherName: "",
+      fatherPhone: "",
+      fatherReligion: "",
+      fatherOccupation: "",
+      fatherLiving: "",
+      motherName: "",
+      motherPhone: "",
+      motherReligion: "",
+      motherOccupation: "",
+      motherLiving: "",
+      parentsLiving: "",
+      nextOfKinName: "",
+      nextOfKinRelationship: "",
+      nextOfKinPhone: "",
+      emergencyContactName: "",
+      emergencyContactPhone: "",
+      hasChildren: false,
+      children: [],
+    };
+    if (member) {
+      const memberFields = [
+        "firstName", "middleName", "surname", "gender", "dateOfBirth", "sabbathClass",
+        "churchAffiliation",
+        "duesGroupId",
+        "isStudent", "isWorker", "isApprentice", "phone", "email", "community",
+        "placeOfBirth", "homeTown", "region", "residentialAddress", "branch",
+        "department", "specialGroup", "category", "position", "program",
+        "educationLevel", "maritalStatus", "employmentStatus", "occupation",
+        "baptismDate", "baptismPlace", "baptizedBy", "isTransferring",
+        "previousChurchName", "previousChurchLocation", "churchStatus",
+        "membershipDate", "membershipStatus", "baptismStatus",
+      ];
+      for (const field of memberFields) {
+        if (member[field] !== undefined && member[field] !== null) {
+          initialForm[field] = member[field];
+        }
+      }
+      const age = getAge(member.dateOfBirth);
+      if (!initialForm.churchAffiliation && age >= 15 && age <= 35) {
+        if (getMemberSabbathClass(member)) initialForm.churchAffiliation = "Sabbath school";
+        else if (member.category === "Mainstream church" || member.category === "Main Stream") {
+          initialForm.churchAffiliation = "Main Stream";
+        }
+      }
+      initialForm.membershipDate = member.membershipDate || "";
+      initialForm.fatherName = privateContacts?.fatherName || "";
+      initialForm.fatherPhone = privateContacts?.fatherPhone || "";
+      initialForm.fatherReligion = privateContacts?.fatherReligion || "";
+      initialForm.fatherOccupation = privateContacts?.fatherOccupation || "";
+      initialForm.fatherLiving = getParentLivingStatus(privateContacts, "father");
+      initialForm.motherName = privateContacts?.motherName || "";
+      initialForm.motherPhone = privateContacts?.motherPhone || "";
+      initialForm.motherReligion = privateContacts?.motherReligion || "";
+      initialForm.motherOccupation = privateContacts?.motherOccupation || "";
+      initialForm.motherLiving = getParentLivingStatus(privateContacts, "mother");
+      initialForm.parentsLiving = privateContacts?.parentsLiving || "";
+      initialForm.nextOfKinName = privateContacts?.nextOfKinName || "";
+      initialForm.nextOfKinRelationship = privateContacts?.nextOfKinRelationship || "";
+      initialForm.nextOfKinPhone = privateContacts?.nextOfKinPhone || "";
+      initialForm.emergencyContactName = privateContacts?.emergencyContactName || "";
+      initialForm.emergencyContactPhone = privateContacts?.emergencyContactPhone || "";
+      initialForm.hasChildren = privateContacts?.hasChildren === true;
+      initialForm.children = Array.isArray(privateContacts?.children)
+        ? privateContacts.children.map((child) => ({
+          name: child.name || "",
+          dateOfBirth: child.dateOfBirth || "",
+          gender: child.gender || "",
+          phone: child.phone || "",
+        }))
+        : [];
+    }
+    return initialForm;
   });
   const age = getAge(form.dateOfBirth);
   const automaticGroup = getAgeGroup(age);
   const selectedGroup = automaticGroup || (age !== null && age < 4 ? form.category : "");
+  const yokaAffiliation = form.churchAffiliation ||
+    (SABBATH_SCHOOL_CLASSES.includes(form.sabbathClass) ? "Sabbath school" : "");
+  const selectedDuesGroup = getMemberDuesGroup(form, duesGroups);
   const hasEducationLevel = Boolean(form.educationLevel && form.educationLevel !== "None");
 
   function update(field, value) {
@@ -720,8 +1099,8 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
         <header className="modal-header">
           <div>
             <span className="eyebrow">MEMBER REGISTER</span>
-            <h2 id="member-form-title">Add a church member</h2>
-            <p>Record contact and church membership details.</p>
+            <h2 id="member-form-title">{member ? "Edit church member" : "Add a church member"}</h2>
+            <p>{member ? "Update this member’s contact and church membership details." : "Record contact and church membership details."}</p>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="Close">
             <X size={20} />
@@ -751,10 +1130,13 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
             </Field>
             <Field label="Date of birth" required>
               <input type="date" value={form.dateOfBirth} onChange={(e) => update("dateOfBirth", e.target.value)} required />
+              <output className="member-age-preview" aria-live="polite">
+                {age === null ? "Age will appear after you enter a valid date." : `${age} ${age === 1 ? "year" : "years"} old`}
+              </output>
             </Field>
-            <Field label="Church group">
+            <Field label="Age group">
               {automaticGroup ? (
-                <input value={automaticGroup} readOnly aria-label="Automatically assigned church group" />
+                <input value={automaticGroup} readOnly aria-label="Automatically assigned age group" />
               ) : age !== null && age < 4 ? (
                 <select value={form.category} onChange={(e) => update("category", e.target.value)}>
                   <option value="">Leave unassigned</option>
@@ -765,6 +1147,32 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
               )}
             </Field>
           </div>
+          {automaticGroup === "YoKA" && (
+            <div className="form-grid two">
+              <Field label="Church affiliation (optional)">
+                <select
+                  value={yokaAffiliation}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    churchAffiliation: event.target.value,
+                    sabbathClass: event.target.value === "Sabbath school" ? current.sabbathClass : "",
+                  }))}
+                >
+                  <option value="">No additional affiliation</option>
+                  <option value="Sabbath school">Sabbath school class</option>
+                  <option value="Main Stream">Main Stream</option>
+                </select>
+              </Field>
+              {yokaAffiliation === "Sabbath school" && (
+                <Field label="Sabbath school class" required>
+                  <select value={form.sabbathClass} onChange={(event) => update("sabbathClass", event.target.value)} required>
+                    <option value="">Select a class</option>
+                    {SABBATH_SCHOOL_CLASSES.map((className) => <option key={className}>{className}</option>)}
+                  </select>
+                </Field>
+              )}
+            </div>
+          )}
           {selectedGroup === "Sabbath school" && (
             <div className="form-grid two">
               <Field label="Sabbath school class" required>
@@ -786,6 +1194,22 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
               <input value={form.community} onChange={(e) => update("community", e.target.value)} />
             </Field>
           </div>
+          <div className="form-grid three">
+            <Field label="Place of birth">
+              <input value={form.placeOfBirth} maxLength={120} onChange={(e) => update("placeOfBirth", e.target.value)} />
+            </Field>
+            <Field label="Home town">
+              <input value={form.homeTown} maxLength={120} onChange={(e) => update("homeTown", e.target.value)} />
+            </Field>
+            <Field label="Region">
+              <input value={form.region} maxLength={120} onChange={(e) => update("region", e.target.value)} />
+            </Field>
+          </div>
+          <div className="form-grid two">
+            <Field label="Residential address">
+              <input value={form.residentialAddress} maxLength={250} onChange={(e) => update("residentialAddress", e.target.value)} />
+            </Field>
+          </div>
 
           <div className="form-section-title"><span>02</span> Church membership</div>
           <div className="form-grid two">
@@ -798,13 +1222,46 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
             </Field>
           </div>
           <div className="form-grid two">
+            <Field label="Dues group">
+              <select value={form.duesGroupId} onChange={(event) => update("duesGroupId", event.target.value)}>
+                <option value="">No dues group</option>
+                {form.duesGroupId && !duesGroups.some((group) => group.id === form.duesGroupId) && (
+                  <option value={form.duesGroupId}>Previously assigned group</option>
+                )}
+                {duesGroups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Group leader">
+              <input
+                readOnly
+                value={selectedDuesGroup?.leader || (form.duesGroupId ? "Leader not configured" : "Select a dues group")}
+                aria-label="Dues group leader"
+              />
+            </Field>
+          </div>
+          <div className="form-grid two">
             <Field label="Membership date">
               <input type="date" value={form.membershipDate} onChange={(e) => update("membershipDate", e.target.value)} />
             </Field>
             <Field label="Membership status" required>
               <select value={form.membershipStatus} onChange={(e) => update("membershipStatus", e.target.value)} required>
-                {["Active", "Inactive", "Left"].map((status) => <option key={status}>{status}</option>)}
+                {form.membershipStatus !== "Left" ? (
+                  <option value={form.membershipStatus}>
+                    {form.membershipStatus} (activity-based)
+                  </option>
+                ) : (
+                  <>
+                    <option value="Left">Left (manual)</option>
+                    {member?.activityBasedStatus && (
+                      <option value={member.activityBasedStatus}>
+                        Restore {member.activityBasedStatus} (activity-based)
+                      </option>
+                    )}
+                  </>
+                )}
+                {form.membershipStatus !== "Left" && <option value="Left">Left (manual)</option>}
               </select>
+              <small>Active or Inactive is calculated from attendance and contributions over the last 3 months.</small>
             </Field>
             <Field label="Baptism status">
               <select value={form.baptismStatus} onChange={(e) => update("baptismStatus", e.target.value)}>
@@ -813,22 +1270,102 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
                 <option>Not baptized</option>
               </select>
             </Field>
+            <Field label="Special group">
+              <select value={form.specialGroup} onChange={(e) => update("specialGroup", e.target.value)}>
+                <option value="">None</option>
+                {form.specialGroup && !departments.includes(form.specialGroup) && <option>{form.specialGroup}</option>}
+                {departments.map((department) => <option key={department}>{department}</option>)}
+              </select>
+            </Field>
           </div>
-          <div className="form-section-title"><span>03</span> Family and emergency contacts</div>
-          <p className="form-hint">These details are stored separately and are limited to authorized membership officers.</p>
+          {form.baptismStatus === "Baptized" && (
+            <div className="form-grid three">
+              <Field label="Date of baptism">
+                <input type="date" value={form.baptismDate} onChange={(e) => update("baptismDate", e.target.value)} />
+              </Field>
+              <Field label="Place of baptism">
+                <input value={form.baptismPlace} maxLength={120} onChange={(e) => update("baptismPlace", e.target.value)} />
+              </Field>
+              <Field label="Baptized by">
+                <input value={form.baptizedBy} maxLength={120} onChange={(e) => update("baptizedBy", e.target.value)} />
+              </Field>
+            </div>
+          )}
           <div className="form-grid two">
-            <Field label="Father’s name">
-              <input value={form.fatherName} maxLength={120} onChange={(e) => update("fatherName", e.target.value)} />
-            </Field>
-            <Field label="Father’s phone">
-              <input type="tel" value={form.fatherPhone} maxLength={30} onChange={(e) => update("fatherPhone", e.target.value)} />
-            </Field>
-            <Field label="Mother’s name">
-              <input value={form.motherName} maxLength={120} onChange={(e) => update("motherName", e.target.value)} />
-            </Field>
-            <Field label="Mother’s phone">
-              <input type="tel" value={form.motherPhone} maxLength={30} onChange={(e) => update("motherPhone", e.target.value)} />
-            </Field>
+            <label className="member-status-option transfer-toggle">
+              <input
+                type="checkbox"
+                checked={form.isTransferring}
+                onChange={(event) => update("isTransferring", event.target.checked)}
+              />
+              <span>Transferring from another church</span>
+            </label>
+            {form.isTransferring && (
+              <>
+                <Field label="Previous church">
+                  <input value={form.previousChurchName} maxLength={160} onChange={(e) => update("previousChurchName", e.target.value)} />
+                </Field>
+                <Field label="Previous church location">
+                  <input value={form.previousChurchLocation} maxLength={160} onChange={(e) => update("previousChurchLocation", e.target.value)} />
+                </Field>
+              </>
+            )}
+          </div>
+          <div className="form-section-title"><span>03</span> Family and relationships</div>
+          <p className="form-hint">These details are stored separately and are limited to authorized membership officers.</p>
+          <fieldset className="member-status-fieldset parent-living-fieldset">
+            <legend>Are the parents living?</legend>
+            <div className="parent-living-grid">
+              <ParentLivingCheckbox
+                parent="Father"
+                value={form.fatherLiving}
+                onChange={(value) => update("fatherLiving", value)}
+              />
+              <ParentLivingCheckbox
+                parent="Mother"
+                value={form.motherLiving}
+                onChange={(value) => update("motherLiving", value)}
+              />
+            </div>
+            <p className="form-hint">Mark each parent separately, or leave the status unrecorded.</p>
+          </fieldset>
+          <div className="profile-parent-grid registration-parent-grid">
+            <section className="profile-parent-card profile-parent-card--father">
+              <h4>Father’s details</h4>
+              <div className="form-grid two">
+                <Field label="Father’s name">
+                  <input value={form.fatherName} maxLength={120} onChange={(e) => update("fatherName", e.target.value)} />
+                </Field>
+                <Field label="Religion">
+                  <input value={form.fatherReligion} maxLength={80} onChange={(e) => update("fatherReligion", e.target.value)} />
+                </Field>
+                <Field label="Occupation">
+                  <input value={form.fatherOccupation} maxLength={120} onChange={(e) => update("fatherOccupation", e.target.value)} />
+                </Field>
+                <Field label="Contact number">
+                  <input type="tel" value={form.fatherPhone} maxLength={30} onChange={(e) => update("fatherPhone", e.target.value)} />
+                </Field>
+              </div>
+            </section>
+            <section className="profile-parent-card profile-parent-card--mother">
+              <h4>Mother’s details</h4>
+              <div className="form-grid two">
+                <Field label="Mother’s name">
+                  <input value={form.motherName} maxLength={120} onChange={(e) => update("motherName", e.target.value)} />
+                </Field>
+                <Field label="Religion">
+                  <input value={form.motherReligion} maxLength={80} onChange={(e) => update("motherReligion", e.target.value)} />
+                </Field>
+                <Field label="Occupation">
+                  <input value={form.motherOccupation} maxLength={120} onChange={(e) => update("motherOccupation", e.target.value)} />
+                </Field>
+                <Field label="Contact number">
+                  <input type="tel" value={form.motherPhone} maxLength={30} onChange={(e) => update("motherPhone", e.target.value)} />
+                </Field>
+              </div>
+            </section>
+          </div>
+          <div className="form-grid two">
             <Field label="Next of kin">
               <input value={form.nextOfKinName} maxLength={120} onChange={(e) => update("nextOfKinName", e.target.value)} />
             </Field>
@@ -838,18 +1375,40 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
             <Field label="Next of kin phone">
               <input type="tel" value={form.nextOfKinPhone} maxLength={30} onChange={(e) => update("nextOfKinPhone", e.target.value)} />
             </Field>
-            <Field label="Emergency contact name">
+          </div>
+          <div className="form-section-title"><span>04</span> Children information</div>
+          <fieldset className="member-status-fieldset">
+            <legend>Does this member have children?</legend>
+            <label className="member-status-option">
+              <input
+                type="checkbox"
+                checked={form.hasChildren}
+                onChange={(event) => update("hasChildren", event.target.checked)}
+              />
+              <span>Yes, add child records</span>
+            </label>
+          </fieldset>
+          {form.hasChildren && (
+            <ChildRecordsEditor
+              children={form.children}
+              onChange={(children) => update("children", children)}
+            />
+          )}
+          <div className="form-section-title"><span>05</span> Emergency contact</div>
+          <div className="form-grid two">
+            <Field label="Contact name">
               <input value={form.emergencyContactName} maxLength={120} onChange={(e) => update("emergencyContactName", e.target.value)} />
             </Field>
-            <Field label="Emergency contact phone">
+            <Field label="Contact phone">
               <input type="tel" value={form.emergencyContactPhone} maxLength={30} onChange={(e) => update("emergencyContactPhone", e.target.value)} />
             </Field>
           </div>
-          <div className="form-section-title"><span>04</span> Additional information</div>
+          <div className="form-section-title"><span>06</span> Additional information</div>
           <div className="form-grid two">
             <Field label="Position">
               <select value={form.position} onChange={(e) => update("position", e.target.value)}>
                 <option value="">Select a position</option>
+                {form.position && !POSITION_OPTIONS.includes(form.position) && form.position !== "Other" && <option>{form.position}</option>}
                 {POSITION_OPTIONS.map((position) => <option key={position}>{position}</option>)}
                 <option value="Other">Other</option>
               </select>
@@ -908,7 +1467,7 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
               </select>
             </Field>
           </div>
-          <div className="form-section-title"><span>05</span> Member tags</div>
+          <div className="form-section-title"><span>07</span> Member tags</div>
           <fieldset className="member-status-fieldset">
             <legend>Select all that apply</legend>
             <div className="member-status-options">
@@ -928,7 +1487,7 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
           <footer className="modal-footer">
             <button type="button" className="button button-quiet" onClick={onClose}>Cancel</button>
             <button type="submit" className="button button-primary" disabled={saving}>
-              {saving ? "Saving member…" : "Save member"}
+              {saving ? (member ? "Updating member…" : "Saving member…") : (member ? "Update member" : "Save member")}
             </button>
           </footer>
         </form>
@@ -937,26 +1496,97 @@ function MemberForm({ onClose, onSave, saving, error, departments = [] }) {
   );
 }
 
-function MemberBreakdownPanel({ title, description, items, total }) {
+function MemberBreakdownPanel({ title, description, items, total, variant = "bars" }) {
   const maxValue = Math.max(1, ...items.map((item) => item.value));
   return (
-    <article className="panel member-breakdown-panel">
+    <article className={`panel member-breakdown-panel${variant === "tiles" ? " member-breakdown-panel--tiles" : ""}`}>
       <div className="panel-heading">
         <div><h2>{title}</h2><p>{description}</p></div>
       </div>
-      {items.length ? (
+      {variant === "tiles" && items.length ? (
+        <div className="member-breakdown-tiles">
+          {items.map((item) => (
+            <div className="member-breakdown-tile" key={item.label}>
+              <strong>{item.value}</strong>
+              <span>{item.label}</span>
+              <small>{total ? `${Math.round((item.value / total) * 100)}%` : "0%"}</small>
+            </div>
+          ))}
+        </div>
+      ) : items.length ? (
         <div className="member-breakdown-list">
           {items.map((item) => (
             <div className="member-breakdown-item" key={item.label}>
               <div className="member-breakdown-label"><span>{item.label}</span><strong>{item.value}</strong></div>
               <div className="member-breakdown-track">
-                <span style={{ width: `${Math.max(3, (item.value / maxValue) * 100)}%` }} />
+                <span style={{ width: `${item.value ? Math.max(3, (item.value / maxValue) * 100) : 0}%` }} />
               </div>
             </div>
           ))}
         </div>
       ) : <div className="member-breakdown-empty">No records yet.</div>}
       <div className="member-breakdown-footer">{total} {total === 1 ? "member" : "members"} in register</div>
+    </article>
+  );
+}
+
+function DepartmentBreakdownPanel({ items }) {
+  return (
+    <article className="panel member-department-panel">
+      <div className="member-department-heading">
+        <div>
+          <span>CHURCH DEPARTMENTS</span>
+          <h2>Department breakdown</h2>
+          <p>Members across the largest departments and fellowships</p>
+        </div>
+        <span className="member-department-count">{items.length} {items.length === 1 ? "department" : "departments"}</span>
+      </div>
+      {items.length ? (
+        <div className="member-department-tiles">
+          {items.map((item, index) => (
+            <div className={`member-department-tile member-department-tile-${index % 4}`} key={item.label}>
+              <strong>{item.value}</strong>
+              <span>{item.label}</span>
+              <small>{item.value === 1 ? "member" : "members"}</small>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="member-breakdown-empty">Department totals appear after members are assigned to a department.</div>
+      )}
+    </article>
+  );
+}
+
+function BaptismStatusPanel({ analytics, loading }) {
+  const baptism = analytics.mainStreamBaptism;
+  const percentage = baptism.total
+    ? Math.round((baptism.baptized / baptism.total) * 100)
+    : 0;
+  return (
+    <article className="panel member-breakdown-panel member-baptism-panel">
+      <div className="panel-heading">
+        <div><h2>Baptism status</h2><p>Main Stream members only</p></div>
+      </div>
+      {loading ? (
+        <div className="member-breakdown-empty">Loading baptism register…</div>
+      ) : baptism.total ? (
+        <>
+          <div className="member-baptism-counts">
+            <div><strong>{baptism.baptized}</strong><span>Baptized</span></div>
+            <div><strong>{baptism.notBaptized}</strong><span>Not baptized</span></div>
+          </div>
+          <div className="member-baptism-progress" role="progressbar" aria-label="Main Stream members baptized" aria-valuemin="0" aria-valuemax="100" aria-valuenow={percentage}>
+            <span style={{ width: `${percentage}%` }} />
+          </div>
+          <p className="member-baptism-summary">{percentage}% of {baptism.total} Main Stream members are baptized</p>
+          {baptism.notRecorded > 0 && (
+            <p className="member-baptism-unrecorded">{baptism.notRecorded} baptism {baptism.notRecorded === 1 ? "status" : "statuses"} not recorded</p>
+          )}
+        </>
+      ) : (
+        <div className="member-breakdown-empty">No Main Stream members to include in the baptism register.</div>
+      )}
     </article>
   );
 }
@@ -996,20 +1626,23 @@ function MembershipOverview({ analytics, attendanceEvents, loading, onOpenProfil
   return (
     <section className="membership-overview" aria-label="Membership overview">
       <div className="membership-overview-heading">
-        <div><h2>Membership overview</h2><p>Live church membership and participation insights</p></div>
+        <div className="membership-overview-title">
+          <span className="membership-overview-icon"><Users size={18} /></span>
+          <div><h2>Membership dashboard</h2><p>Overview of church growth and demographics</p></div>
+        </div>
         <span className="live-tag"><span /> LIVE</span>
       </div>
       <div className="membership-stat-grid membership-overview-stats">
         <StatCard label="Total members" value={statsLoading || analytics.total} note="Registered in your church" icon={Users} tone="blue" />
-        <StatCard label="Active members" value={statsLoading || analytics.active} note={`${analytics.membershipNotRecorded} status not recorded`} icon={Activity} tone="green" />
-        <StatCard label="Inactive / left" value={statsLoading || analytics.inactiveOrLeft} note="Recorded inactive or left" icon={Users} tone="amber" />
-        <StatCard label="Baptized" value={statsLoading || analytics.baptized} note={`${analytics.notBaptized} not baptized · ${analytics.baptismNotRecorded} not recorded`} icon={ShieldCheck} tone="purple" />
+        <StatCard label="Active members" value={statsLoading || analytics.active} note="40% attendance and a linked contribution in 3 months" icon={Activity} tone="green" />
+        <StatCard label="Inactive / left" value={statsLoading || analytics.inactiveOrLeft} note="Below the activity rule or manually marked Left" icon={UserRoundX} tone="red" />
       </div>
       <div className="membership-insights-grid">
-        <MemberBreakdownPanel title="Church groups" description="Members by church group" items={analytics.groups} total={analytics.total} />
-        <MemberBreakdownPanel title="Marital status" description="Distribution of recorded statuses" items={analytics.maritalStatus} total={analytics.total} />
+        <MemberBreakdownPanel title="Age groups" description="Members by age bracket" items={analytics.groups} total={analytics.total} />
+        <MemberBreakdownPanel title="Marital status" description="Main Stream members only" items={analytics.maritalStatus} total={analytics.mainStreamTotal} variant="tiles" />
         <MemberBreakdownPanel title="Employment" description="Distribution of recorded statuses" items={analytics.employment} total={analytics.total} />
-        <MemberBreakdownPanel title="Departments" description="Largest departments or fellowships" items={analytics.departments} total={analytics.total} />
+        <BaptismStatusPanel analytics={analytics} loading={loading} />
+        <DepartmentBreakdownPanel items={analytics.departments} />
       </div>
       <div className="member-highlights-grid">
         <MemberHighlightsPanel
@@ -1044,10 +1677,18 @@ function ProfileField({ label, value, href }) {
 
 function MemberProfileDialog({
   member,
+  duesGroups = [],
   privateContacts,
   privateContactsLoading,
   privateContactsError,
   attendanceEvents,
+  financialRecords = [],
+  financialLoading,
+  financeCategories = [],
+  financialTarget,
+  financialTargetLoading,
+  savingFinancialTargets,
+  canManageFinances,
   canEdit,
   updating,
   error,
@@ -1056,42 +1697,188 @@ function MemberProfileDialog({
   onClose,
   onUpdateMemberStatus,
   onSavePrivateContacts,
+  onSaveFinancialTargets,
 }) {
   const age = getAge(member.dateOfBirth);
+  const duesGroup = getMemberDuesGroup(member, duesGroups);
   const attendance = getMemberAttendance(member.id, attendanceEvents);
   const joinedDate = getMemberJoinDate(member);
+  const today = new Date();
+  const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const [financePeriod, setFinancePeriod] = useState("all");
+  const [financeDay, setFinanceDay] = useState(() => localDateKey(new Date()));
+  const [financeFrom, setFinanceFrom] = useState(() => `${localDateKey(new Date()).slice(0, 7)}-01`);
+  const [financeTo, setFinanceTo] = useState(() => localDateKey(new Date()));
+  const [financeCategory, setFinanceCategory] = useState("All categories");
+  const [targetMonth, setTargetMonth] = useState(() => localDateKey(new Date()).slice(0, 7));
+  const [financialTargetDraft, setFinancialTargetDraft] = useState({});
+  const [financialTargetError, setFinancialTargetError] = useState("");
   const [editingContacts, setEditingContacts] = useState(false);
   const [contactsDraft, setContactsDraft] = useState({});
+  const [contactValidationError, setContactValidationError] = useState("");
+  useEffect(() => {
+    const currentDate = localDateKey(new Date());
+    setFinancePeriod("all");
+    setFinanceDay(currentDate);
+    setFinanceFrom(`${currentDate.slice(0, 7)}-01`);
+    setFinanceTo(currentDate);
+    setFinanceCategory("All categories");
+    setTargetMonth(currentDate.slice(0, 7));
+  }, [member.id]);
+  useEffect(() => {
+    const savedTargets = financialTarget?.categoryTargets || {};
+    setFinancialTargetDraft(Object.fromEntries(
+      Object.entries(savedTargets)
+        .filter(([, amount]) => Number.isSafeInteger(amount) && amount > 0)
+        .map(([categoryId, amount]) => [categoryId, (amount / 100).toFixed(2)]),
+    ));
+    setFinancialTargetError("");
+  }, [member.id, financialTarget]);
   useEffect(() => {
     setContactsDraft({
       fatherName: privateContacts?.fatherName || "",
       fatherPhone: privateContacts?.fatherPhone || "",
+      fatherReligion: privateContacts?.fatherReligion || "",
+      fatherOccupation: privateContacts?.fatherOccupation || "",
       motherName: privateContacts?.motherName || "",
       motherPhone: privateContacts?.motherPhone || "",
+      motherReligion: privateContacts?.motherReligion || "",
+      motherOccupation: privateContacts?.motherOccupation || "",
+      fatherLiving: getParentLivingStatus(privateContacts, "father"),
+      motherLiving: getParentLivingStatus(privateContacts, "mother"),
+      parentsLiving: privateContacts?.parentsLiving || "",
       nextOfKinName: privateContacts?.nextOfKinName || "",
       nextOfKinRelationship: privateContacts?.nextOfKinRelationship || "",
       nextOfKinPhone: privateContacts?.nextOfKinPhone || "",
       emergencyContactName: privateContacts?.emergencyContactName || "",
       emergencyContactPhone: privateContacts?.emergencyContactPhone || "",
+      hasChildren: privateContacts?.hasChildren === true,
+      children: Array.isArray(privateContacts?.children)
+        ? privateContacts.children.map((child) => ({
+          name: child.name || "",
+          dateOfBirth: child.dateOfBirth || "",
+          gender: child.gender || "",
+          phone: child.phone || "",
+        }))
+        : [],
     });
+    setContactValidationError("");
   }, [member.id, privateContacts]);
   const joinedDateLabel = joinedDate
     ? new Intl.DateTimeFormat("en-GH", { day: "numeric", month: "short", year: "numeric" }).format(joinedDate)
     : "";
+  const linkedFinanceRecords = useMemo(
+    () => financialRecords
+      .filter((record) => record.memberId === member.id)
+      .sort((left, right) => String(right.date || "").localeCompare(String(left.date || ""))),
+    [financialRecords, member.id],
+  );
+  const memberFinanceCategories = useMemo(
+    () => [...new Set(linkedFinanceRecords.map(memberFinanceCategory))].sort(),
+    [linkedFinanceRecords],
+  );
+  const financeDateRange = useMemo(
+    () => getMemberFinanceDateRange(financePeriod, financeDay, financeFrom, financeTo),
+    [financePeriod, financeDay, financeFrom, financeTo],
+  );
+  const filteredMemberFinance = useMemo(
+    () => linkedFinanceRecords.filter((record) =>
+      financeDateRange.valid &&
+      (!financeDateRange.from || record.date >= financeDateRange.from) &&
+      (!financeDateRange.to || record.date <= financeDateRange.to) &&
+      (financeCategory === "All categories" || memberFinanceCategory(record) === financeCategory),
+    ),
+    [linkedFinanceRecords, financeDateRange, financeCategory],
+  );
+  const memberFinanceTotals = useMemo(() => {
+    const totals = { giving: 0, tithes: 0, byCategory: new Map() };
+    for (const record of filteredMemberFinance) {
+      if (isMemberFinanceExpense(record)) continue;
+      const amount = Number.isFinite(record.amountPesewas) ? record.amountPesewas : 0;
+      const category = memberFinanceCategory(record);
+      totals.giving += amount;
+      if (/tithe/i.test(category) || /tithe/i.test(record.type || "")) totals.tithes += amount;
+      totals.byCategory.set(category, (totals.byCategory.get(category) || 0) + amount);
+    }
+    return {
+      ...totals,
+      categories: [...totals.byCategory]
+        .map(([label, amount]) => ({ label, amount }))
+        .sort((left, right) => right.amount - left.amount),
+    };
+  }, [filteredMemberFinance]);
+  const monthlyTargetRows = useMemo(() => financeCategories.map((category) => {
+    const targetAmountPesewas = financialTarget?.categoryTargets?.[category.id];
+    const actualAmountPesewas = linkedFinanceRecords
+      .filter((record) =>
+        record.date?.startsWith(`${targetMonth}-`) &&
+        (record.categoryId === category.id ||
+          (!record.categoryId && record.category === category.label)),
+      )
+      .reduce((total, record) =>
+        total + (Number.isFinite(record.amountPesewas) ? record.amountPesewas : 0), 0);
+    return {
+      ...category,
+      targetAmountPesewas: Number.isSafeInteger(targetAmountPesewas) && targetAmountPesewas > 0
+        ? targetAmountPesewas
+        : 0,
+      actualAmountPesewas,
+    };
+  }), [financeCategories, financialTarget, linkedFinanceRecords, targetMonth]);
+  async function saveMonthlyTargets() {
+    const categoryTargets = {};
+    for (const category of financeCategories) {
+      const value = financialTargetDraft[category.id]?.trim() || "";
+      if (!value) {
+        delete categoryTargets[category.id];
+        continue;
+      }
+      const amountGhs = Number(value);
+      if (!Number.isFinite(amountGhs) || amountGhs <= 0) {
+        setFinancialTargetError("Enter a positive target amount or leave the field blank.");
+        return;
+      }
+      const amountPesewas = Math.round(amountGhs * 100);
+      if (!Number.isSafeInteger(amountPesewas) || amountPesewas <= 0) {
+        setFinancialTargetError("Enter a valid target amount in GHS.");
+        return;
+      }
+      categoryTargets[category.id] = amountPesewas;
+    }
+    setFinancialTargetError("");
+    await onSaveFinancialTargets(categoryTargets);
+  }
   const privateContactFields = [
-    { field: "fatherName", label: "Father’s name" },
-    { field: "fatherPhone", label: "Father’s phone", type: "tel" },
-    { field: "motherName", label: "Mother’s name" },
-    { field: "motherPhone", label: "Mother’s phone", type: "tel" },
-    { field: "nextOfKinName", label: "Next of kin" },
-    { field: "nextOfKinRelationship", label: "Relationship" },
-    { field: "nextOfKinPhone", label: "Next of kin phone", type: "tel" },
-    { field: "emergencyContactName", label: "Emergency contact name" },
-    { field: "emergencyContactPhone", label: "Emergency contact phone", type: "tel" },
+    { field: "fatherName", label: "Father’s name", maxLength: 120 },
+    { field: "fatherReligion", label: "Father’s religion", maxLength: 80 },
+    { field: "fatherOccupation", label: "Father’s occupation", maxLength: 120 },
+    { field: "fatherPhone", label: "Father’s phone", type: "tel", maxLength: 30 },
+    { field: "motherName", label: "Mother’s name", maxLength: 120 },
+    { field: "motherReligion", label: "Mother’s religion", maxLength: 80 },
+    { field: "motherOccupation", label: "Mother’s occupation", maxLength: 120 },
+    { field: "motherPhone", label: "Mother’s phone", type: "tel", maxLength: 30 },
+    { field: "nextOfKinName", label: "Next of kin", maxLength: 120 },
+    { field: "nextOfKinRelationship", label: "Relationship", maxLength: 80 },
+    { field: "nextOfKinPhone", label: "Next of kin phone", type: "tel", maxLength: 30 },
+    { field: "emergencyContactName", label: "Emergency contact name", maxLength: 120 },
+    { field: "emergencyContactPhone", label: "Emergency contact phone", type: "tel", maxLength: 30 },
   ];
 
   async function savePrivateContacts(event) {
     event.preventDefault();
+    if (
+      contactsDraft.hasChildren &&
+      (!contactsDraft.children.length ||
+        contactsDraft.children.some((child) =>
+          !child.name.trim() ||
+          getAge(child.dateOfBirth) === null ||
+          !["Female", "Male", "Prefer not to say"].includes(child.gender),
+        ))
+    ) {
+      setContactValidationError("Complete the name, valid date of birth, and gender for each child.");
+      return;
+    }
+    setContactValidationError("");
     if (await onSavePrivateContacts(member.id, contactsDraft)) setEditingContacts(false);
   }
 
@@ -1100,25 +1887,28 @@ function MemberProfileDialog({
       if (event.target === event.currentTarget) onClose();
     }}>
       <section className="member-profile-dialog" role="dialog" aria-modal="true" aria-labelledby="member-profile-title">
-        <header className="modal-header">
-          <div>
-            <span className="eyebrow">MEMBER PROFILE</span>
-            <h2 id="member-profile-title">{memberName(member) || "Church member"}</h2>
-            <p>{member.memberId || "Member ID not recorded"}</p>
+        <header className="member-profile-hero">
+          <div className={`member-profile-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>
+            {initials(member) || "?"}
           </div>
-          <button className="icon-button" onClick={onClose} aria-label="Close member profile"><X size={20} /></button>
+          <div className="member-profile-identity">
+            <span className="eyebrow">MEMBERS OVERVIEW</span>
+            <h2 id="member-profile-title">{memberName(member) || "Church member"}</h2>
+            <div className="member-profile-meta">
+              <span>{member.memberId || "Member ID not recorded"}</span>
+              {age !== null && <span>{age} years</span>}
+              <span className="member-profile-status-pill">{member.membershipStatus || "Status not recorded"}</span>
+            </div>
+          </div>
+          <div className="member-profile-actions">
+            {member.phone && <a className="button button-quiet" href={`tel:${member.phone}`}><Phone size={15} /> Call</a>}
+            {member.email && <a className="button button-quiet" href={`mailto:${member.email}`}><Mail size={15} /> Email</a>}
+            {canEdit && <button className="button button-quiet" onClick={printMemberIdCard}><Printer size={15} /> Print ID card</button>}
+            <button className="icon-button" onClick={onClose} aria-label="Close member profile"><X size={20} /></button>
+          </div>
         </header>
         {error && <div className="notice-error" role="alert">{error}</div>}
         {notice && <div className="team-success" role="status">{notice}</div>}
-        <div className="member-profile-summary">
-          <div className={`member-profile-avatar ${member.gender === "Female" ? "avatar-rose" : "avatar-green"}`}>{initials(member) || "?"}</div>
-          <div><strong>{getMemberGroup(member) || "Group not assigned"}</strong><span>{member.gender || "Gender not recorded"}{age !== null ? ` · ${age} years` : ""}</span></div>
-          <div className="member-profile-actions">
-            {member.phone && <a className="button button-quiet" href={`tel:${member.phone}`}><Phone size={15} /> Call</a>}
-            {member.email && <a className="button button-quiet" href={`mailto:${member.email}`}>Email</a>}
-            {canEdit && <button className="button button-quiet" onClick={printMemberIdCard}><Printer size={15} /> Print ID card</button>}
-          </div>
-        </div>
         <article className="member-id-card" aria-label={`ID card preview for ${memberName(member)}`}>
           <div className="member-id-card-brand"><strong>BRANCHPASTOR</strong><span>CHURCH MEMBER</span></div>
           <div className="member-id-card-person">
@@ -1139,84 +1929,70 @@ function MemberProfileDialog({
             <div className="profile-detail-grid">
               <ProfileField label="Phone" value={member.phone} href={member.phone ? `tel:${member.phone}` : ""} />
               <ProfileField label="Email" value={member.email} href={member.email ? `mailto:${member.email}` : ""} />
+              <ProfileField label="Gender" value={member.gender} />
               <ProfileField label="Date of birth" value={member.dateOfBirth ? formatServiceDate(member.dateOfBirth) : ""} />
-              <ProfileField label="Community / town" value={member.community} />
-              <ProfileField label="Marital status" value={member.maritalStatus} />
               <ProfileField label="Occupation" value={member.occupation} />
-            </div>
-          </section>
-          <section className="member-profile-section">
-            <h3>Church information</h3>
-            <div className="profile-detail-grid">
-              <ProfileField label="Church group" value={getMemberGroup(member)} />
-              <ProfileField label="Sabbath school class" value={getMemberSabbathClass(member)} />
-              <ProfileField label="Branch / congregation" value={member.branch} />
-              <ProfileField label="Department / fellowship" value={member.department} />
-              <ProfileField label="Position" value={member.position} />
-              <ProfileField label="Membership date" value={joinedDateLabel} />
-              <ProfileField label="Church status" value={member.churchStatus} />
+              <ProfileField label="Job status" value={member.employmentStatus} />
+              <ProfileField label="Place of birth" value={member.placeOfBirth} />
+              <ProfileField label="Home town" value={member.homeTown} />
+              <ProfileField label="Region" value={member.region} />
+              <ProfileField label="Community / town" value={member.community} />
+              <ProfileField label="Residential address" value={member.residentialAddress} />
               <ProfileField label="Education" value={[member.educationLevel, member.program].filter(Boolean).join(" · ")} />
             </div>
           </section>
-          <section className="member-profile-section">
-            <h3>Family and emergency contacts</h3>
-            {!canEdit ? (
-              <p className="profile-private-note">Private contact details are limited to authorized membership officers.</p>
-            ) : privateContactsLoading ? (
-              <div className="table-state">Loading private contact details…</div>
-            ) : editingContacts ? (
-              <form className="private-contact-form" onSubmit={savePrivateContacts}>
-                {privateContactFields.map(({ field, label, type }) => (
-                  <label className="profile-contact-field" key={field}>
-                    <span>{label}</span>
-                    <input
-                      type={type || "text"}
-                      maxLength={type === "tel" ? 30 : field === "nextOfKinRelationship" ? 80 : 120}
-                      value={contactsDraft[field] || ""}
-                      onChange={(event) => setContactsDraft((current) => ({ ...current, [field]: event.target.value }))}
-                    />
-                  </label>
-                ))}
-                <div className="profile-contact-actions">
-                  <button type="button" className="button button-quiet" onClick={() => setEditingContacts(false)}>Cancel</button>
-                  <button className="button button-primary" disabled={savingContacts}>{savingContacts ? "Saving…" : "Save contacts"}</button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <div className="profile-detail-grid">
-                  <ProfileField label="Father" value={privateContacts?.fatherName} />
-                  <ProfileField label="Father’s phone" value={privateContacts?.fatherPhone} href={privateContacts?.fatherPhone ? `tel:${privateContacts.fatherPhone}` : ""} />
-                  <ProfileField label="Mother" value={privateContacts?.motherName} />
-                  <ProfileField label="Mother’s phone" value={privateContacts?.motherPhone} href={privateContacts?.motherPhone ? `tel:${privateContacts.motherPhone}` : ""} />
-                  <ProfileField label="Next of kin" value={privateContacts?.nextOfKinName} />
-                  <ProfileField label="Relationship" value={privateContacts?.nextOfKinRelationship} />
-                  <ProfileField label="Next of kin phone" value={privateContacts?.nextOfKinPhone} href={privateContacts?.nextOfKinPhone ? `tel:${privateContacts.nextOfKinPhone}` : ""} />
-                  <ProfileField label="Emergency contact" value={privateContacts?.emergencyContactName} />
-                  <ProfileField label="Emergency phone" value={privateContacts?.emergencyContactPhone} href={privateContacts?.emergencyContactPhone ? `tel:${privateContacts.emergencyContactPhone}` : ""} />
-                </div>
-                <button className="text-button profile-edit-contacts" onClick={() => setEditingContacts(true)}>Edit family contacts</button>
-              </>
-            )}
-            {privateContactsError && <p className="form-error" role="alert">{privateContactsError}</p>}
-          </section>
-          <section className="member-profile-section">
+          <section className="member-profile-section member-profile-section--engagement">
             <h3>Engagement</h3>
-            <div className="member-engagement-summary">
-              <div><strong>{attendance.percentage === null ? "—" : `${attendance.percentage}%`}</strong><span>Attendance</span></div>
-              <div><strong>{attendance.attended}</strong><span>Services attended</span></div>
-              <div><strong>{formatServiceDate(attendance.lastAttendedDate)}</strong><span>Last attended</span></div>
+            <div className="member-engagement-visual">
+              <div
+                className="member-attendance-ring"
+                style={{ "--attendance-percent": `${attendance.percentage ?? 0}%` }}
+                aria-label={`Attendance: ${attendance.percentage === null ? "not recorded" : `${attendance.percentage}%`}`}
+              >
+                <strong>{attendance.percentage === null ? "—" : `${attendance.percentage}%`}</strong>
+                <span>ATTENDANCE</span>
+              </div>
+              <span className="member-engagement-period">Based on last 6 months</span>
+            </div>
+            <div className="member-engagement-stats">
+              <ProfileField
+                label="Last seen"
+                value={attendance.lastAttendedDate === todayKey
+                  ? "Today"
+                  : attendance.lastAttendedDate
+                    ? formatServiceDate(attendance.lastAttendedDate)
+                    : ""}
+              />
+              <ProfileField
+                label="Services attended"
+                value={attendance.recorded ? `${attendance.attended} / ${attendance.recorded}` : "Not recorded"}
+              />
             </div>
             <div className="member-profile-statuses">
               <label>
                 <span>Membership status</span>
                 <select
-                  value={member.membershipStatus || ""}
+                  value={member.membershipStatus || member.activityBasedStatus || "Inactive"}
                   disabled={!canEdit || updating}
                   onChange={(event) => onUpdateMemberStatus(member.id, "membershipStatus", event.target.value)}
                 >
-                  <option value="">Not recorded</option>
-                  {["Active", "Inactive", "Left"].map((status) => <option key={status}>{status}</option>)}
+                  {member.membershipStatus === "Left" ? (
+                    <>
+                      <option value="Left">Left (manual)</option>
+                      {member.activityBasedStatus && (
+                        <option value={member.activityBasedStatus}>
+                          Restore {member.activityBasedStatus} (activity-based)
+                        </option>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <option value={member.membershipStatus || member.activityBasedStatus || "Inactive"}>
+                        {member.membershipStatus || member.activityBasedStatus || "Inactive"} (activity-based)
+                      </option>
+                      <option value="Left">Left (manual)</option>
+                    </>
+                  )}
                 </select>
               </label>
               <label>
@@ -1233,6 +2009,356 @@ function MemberProfileDialog({
               </label>
             </div>
           </section>
+          <section className="member-profile-section member-profile-section--family">
+            <h3>Family &amp; relationships</h3>
+            {!canEdit ? (
+              <p className="profile-private-note">Private contact details are limited to authorized membership officers.</p>
+            ) : privateContactsLoading ? (
+              <div className="table-state">Loading private contact details…</div>
+            ) : editingContacts ? (
+              <form className="private-contact-form" onSubmit={savePrivateContacts}>
+                <fieldset className="member-status-fieldset parent-living-fieldset profile-parent-living-fieldset">
+                  <legend>Are the parents living?</legend>
+                  <div className="parent-living-grid">
+                    <ParentLivingCheckbox
+                      parent="Father"
+                      value={contactsDraft.fatherLiving}
+                      onChange={(value) => setContactsDraft((current) => ({ ...current, fatherLiving: value }))}
+                    />
+                    <ParentLivingCheckbox
+                      parent="Mother"
+                      value={contactsDraft.motherLiving}
+                      onChange={(value) => setContactsDraft((current) => ({ ...current, motherLiving: value }))}
+                    />
+                  </div>
+                  <p className="form-hint">Mark each parent separately, or leave the status unrecorded.</p>
+                </fieldset>
+                {privateContactFields.map(({ field, label, type, maxLength }) => (
+                  <label className="profile-contact-field" key={field}>
+                    <span>{label}</span>
+                    <input
+                      type={type || "text"}
+                      maxLength={maxLength}
+                      value={contactsDraft[field] || ""}
+                      onChange={(event) => setContactsDraft((current) => ({ ...current, [field]: event.target.value }))}
+                    />
+                  </label>
+                ))}
+                <label className="member-status-option">
+                  <input
+                    type="checkbox"
+                    checked={contactsDraft.hasChildren}
+                    onChange={(event) => setContactsDraft((current) => ({
+                      ...current,
+                      hasChildren: event.target.checked,
+                      children: event.target.checked ? current.children : [],
+                    }))}
+                  />
+                  <span>Has children</span>
+                </label>
+                {contactsDraft.hasChildren && (
+                  <ChildRecordsEditor
+                    children={contactsDraft.children}
+                    onChange={(children) => setContactsDraft((current) => ({ ...current, children }))}
+                  />
+                )}
+                {contactValidationError && <p className="form-error" role="alert">{contactValidationError}</p>}
+                <div className="profile-contact-actions">
+                  <button type="button" className="button button-quiet" onClick={() => setEditingContacts(false)}>Cancel</button>
+                  <button className="button button-primary" disabled={savingContacts}>{savingContacts ? "Saving…" : "Save contacts"}</button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="profile-detail-grid">
+                  <ProfileField
+                    label="Father living"
+                    value={parentLivingLabel(getParentLivingStatus(privateContacts, "father"), privateContacts?.parentsLiving)}
+                  />
+                  <ProfileField
+                    label="Mother living"
+                    value={parentLivingLabel(getParentLivingStatus(privateContacts, "mother"), privateContacts?.parentsLiving)}
+                  />
+                </div>
+                {privateContacts?.parentsLiving === "No" &&
+                  !privateContacts?.fatherLiving && !privateContacts?.motherLiving && (
+                    <p className="profile-private-note">An older record indicates that not both parents were living; individual statuses have not been recorded.</p>
+                  )}
+                <div className="profile-parent-grid">
+                  <section className="profile-parent-card profile-parent-card--father">
+                    <h4>Father’s details</h4>
+                    <div className="profile-detail-grid">
+                      <ProfileField label="Name" value={privateContacts?.fatherName} />
+                      <ProfileField label="Religion" value={privateContacts?.fatherReligion} />
+                      <ProfileField label="Occupation" value={privateContacts?.fatherOccupation} />
+                      <ProfileField label="Contact number" value={privateContacts?.fatherPhone} href={privateContacts?.fatherPhone ? `tel:${privateContacts.fatherPhone}` : ""} />
+                    </div>
+                  </section>
+                  <section className="profile-parent-card profile-parent-card--mother">
+                    <h4>Mother’s details</h4>
+                    <div className="profile-detail-grid">
+                      <ProfileField label="Name" value={privateContacts?.motherName} />
+                      <ProfileField label="Religion" value={privateContacts?.motherReligion} />
+                      <ProfileField label="Occupation" value={privateContacts?.motherOccupation} />
+                      <ProfileField label="Contact number" value={privateContacts?.motherPhone} href={privateContacts?.motherPhone ? `tel:${privateContacts.motherPhone}` : ""} />
+                    </div>
+                  </section>
+                </div>
+                <div className="profile-detail-grid">
+                  <ProfileField label="Marital status" value={member.maritalStatus} />
+                  <ProfileField label="Next of kin" value={privateContacts?.nextOfKinName} />
+                  <ProfileField label="Relationship" value={privateContacts?.nextOfKinRelationship} />
+                  <ProfileField label="Next of kin phone" value={privateContacts?.nextOfKinPhone} href={privateContacts?.nextOfKinPhone ? `tel:${privateContacts.nextOfKinPhone}` : ""} />
+                </div>
+                {privateContacts?.hasChildren && privateContacts.children?.length > 0 ? (
+                  <div className="child-profile-list" aria-label="Children">
+                    {privateContacts.children.map((child, index) => (
+                      <div className="child-profile-row" key={`${child.name}-${index}`}>
+                        <strong>{child.name || "Unnamed child"}</strong>
+                        <span>{child.dateOfBirth ? formatServiceDate(child.dateOfBirth) : "Date of birth not recorded"}</span>
+                        <span>{child.gender || "Gender not recorded"}</span>
+                        <span>{child.phone || "Contact not recorded"}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="profile-private-note">No child records have been added.</p>
+                )}
+                <button className="text-button profile-edit-contacts" onClick={() => setEditingContacts(true)}>Edit family contacts</button>
+              </>
+            )}
+            {privateContactsError && <p className="form-error" role="alert">{privateContactsError}</p>}
+          </section>
+          <section className="member-profile-section member-profile-section--emergency">
+            <h3>Emergency information</h3>
+            {!canEdit ? (
+              <p className="profile-private-note">Emergency contact details are limited to authorized membership officers.</p>
+            ) : privateContactsLoading ? (
+              <div className="table-state">Loading private contact details…</div>
+            ) : editingContacts ? (
+              <p className="profile-private-note">Update these details in the Family &amp; relationships section.</p>
+            ) : (
+              <div className="profile-detail-grid">
+                <ProfileField label="Contact name" value={privateContacts?.emergencyContactName} />
+                <ProfileField
+                  label="Contact phone"
+                  value={privateContacts?.emergencyContactPhone}
+                  href={privateContacts?.emergencyContactPhone ? `tel:${privateContacts.emergencyContactPhone}` : ""}
+                />
+              </div>
+            )}
+          </section>
+          <section className="member-profile-section member-profile-section--wide">
+            <h3>Church information</h3>
+            <div className="profile-detail-grid">
+              <ProfileField label="Age group" value={getMemberGroup(member)} />
+              <ProfileField label="Church affiliation" value={getMemberAffiliation(member)} />
+              <ProfileField label="Sabbath school class" value={getMemberSabbathClass(member)} />
+              <ProfileField label="Dues group" value={duesGroup?.name} />
+              <ProfileField label="Group leader" value={duesGroup?.leader} />
+              <ProfileField label="Special group" value={member.specialGroup} />
+              <ProfileField label="Branch / congregation" value={member.branch} />
+              <ProfileField label="Department / fellowship" value={member.department} />
+              <ProfileField label="Position" value={member.position} />
+              <ProfileField label="Membership date" value={joinedDateLabel} />
+              <ProfileField label="Church status" value={member.churchStatus} />
+              <ProfileField label="Transferring" value={member.isTransferring ? "Yes" : "No"} />
+              <ProfileField label="Previous church" value={member.previousChurchName} />
+              <ProfileField label="Previous church location" value={member.previousChurchLocation} />
+              <ProfileField label="Date of baptism" value={member.baptismDate ? formatServiceDate(member.baptismDate) : ""} />
+              <ProfileField label="Place of baptism" value={member.baptismPlace} />
+              <ProfileField label="Baptized by" value={member.baptizedBy} />
+            </div>
+          </section>
+          {canManageFinances && (
+            <section className="member-profile-section member-profile-section--wide member-financial-history">
+              <div className="member-finance-heading">
+                <div>
+                  <h3><CircleDollarSign size={16} /> Financial history</h3>
+                  <p>Payments and financial activity recorded for this member.</p>
+                </div>
+                <span className="member-finance-range">
+                  {financeDateRange.valid
+                    ? financePeriod === "all"
+                      ? "All time"
+                      : `${formatServiceDate(financeDateRange.from)}${financeDateRange.from === financeDateRange.to ? "" : ` – ${formatServiceDate(financeDateRange.to)}`}`
+                    : "Choose a valid date range"}
+                </span>
+              </div>
+              <div className="member-finance-filters">
+                <label>
+                  <span>Period</span>
+                  <select value={financePeriod} onChange={(event) => setFinancePeriod(event.target.value)}>
+                    <option value="all">All time</option>
+                    <option value="week">This week</option>
+                    <option value="month">This month</option>
+                    <option value="day">Specific day</option>
+                    <option value="custom">Custom range</option>
+                  </select>
+                </label>
+                {financePeriod === "day" && (
+                  <label>
+                    <span>Payment date</span>
+                    <input type="date" value={financeDay} onChange={(event) => setFinanceDay(event.target.value)} />
+                  </label>
+                )}
+                {financePeriod === "custom" && (
+                  <>
+                    <label>
+                      <span>From</span>
+                      <input type="date" value={financeFrom} onChange={(event) => setFinanceFrom(event.target.value)} />
+                    </label>
+                    <label>
+                      <span>To</span>
+                      <input type="date" value={financeTo} onChange={(event) => setFinanceTo(event.target.value)} />
+                    </label>
+                  </>
+                )}
+                <label>
+                  <span>Category</span>
+                  <select value={financeCategory} onChange={(event) => setFinanceCategory(event.target.value)}>
+                    <option>All categories</option>
+                    {memberFinanceCategories.map((category) => <option key={category}>{category}</option>)}
+                  </select>
+                </label>
+              </div>
+              <section className="member-financial-targets" aria-label="Monthly member amount targets">
+                <div className="member-financial-targets-heading">
+                  <div>
+                    <h4>Monthly amount targets</h4>
+                    <p>Set a target for this member in each finance category.</p>
+                  </div>
+                  <label>
+                    <span>Progress month</span>
+                    <input type="month" value={targetMonth} onChange={(event) => setTargetMonth(event.target.value)} />
+                  </label>
+                </div>
+                {financialTargetLoading ? (
+                  <div className="table-state">Loading member targets…</div>
+                ) : monthlyTargetRows.length ? (
+                  <div className="member-financial-target-list">
+                    {monthlyTargetRows.map((category) => {
+                      const progress = category.targetAmountPesewas
+                        ? Math.round((category.actualAmountPesewas / category.targetAmountPesewas) * 100)
+                        : 0;
+                      return (
+                        <article className="member-financial-target-row" key={category.id}>
+                          <div className="member-financial-target-detail">
+                            <strong>{category.label}</strong>
+                            <small>
+                              {formatGhsAmount(category.actualAmountPesewas)} recorded
+                              {category.targetAmountPesewas
+                                ? ` of ${formatGhsAmount(category.targetAmountPesewas)}`
+                                : " · No target set"}
+                            </small>
+                            {category.targetAmountPesewas > 0 && (
+                              <div
+                                className="member-financial-target-progress"
+                                role="progressbar"
+                                aria-label={`${category.label} target progress`}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={Math.min(100, progress)}
+                              >
+                                <i style={{ width: `${Math.min(100, progress)}%` }} />
+                              </div>
+                            )}
+                          </div>
+                          <label className="member-financial-target-input">
+                            <span>Target (GHS)</span>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.01"
+                              inputMode="decimal"
+                              value={financialTargetDraft[category.id] || ""}
+                              onChange={(event) => {
+                                setFinancialTargetDraft((current) => ({
+                                  ...current,
+                                  [category.id]: event.target.value,
+                                }));
+                              }}
+                              aria-label={`${category.label} monthly target in GHS`}
+                            />
+                          </label>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="member-financial-target-empty">Add finance categories in Settings to set member targets.</p>
+                )}
+                {financialTargetError && <p className="form-error" role="alert">{financialTargetError}</p>}
+                <button
+                  type="button"
+                  className="button button-primary member-financial-target-save"
+                  onClick={saveMonthlyTargets}
+                  disabled={financialTargetLoading || savingFinancialTargets || !monthlyTargetRows.length}
+                >
+                  {savingFinancialTargets ? "Saving targets…" : "Save monthly targets"}
+                </button>
+              </section>
+              {financeDateRange.valid ? (
+                <>
+                  <div className="member-finance-summary">
+                    <article>
+                      <span>Total giving</span>
+                      <strong>{financialLoading ? "…" : formatGhsAmount(memberFinanceTotals.giving)}</strong>
+                    </article>
+                    <article>
+                      <span>Total tithes</span>
+                      <strong>{financialLoading ? "…" : formatGhsAmount(memberFinanceTotals.tithes)}</strong>
+                    </article>
+                    <article>
+                      <span>Transactions</span>
+                      <strong>{financialLoading ? "…" : filteredMemberFinance.length}</strong>
+                    </article>
+                  </div>
+                  <div className="member-finance-category-breakdown">
+                    <h4>Giving by category</h4>
+                    {memberFinanceTotals.categories.length ? (
+                      <div>
+                        {memberFinanceTotals.categories.map(({ label, amount }) => (
+                          <span key={label}><strong>{label}</strong><b>{formatGhsAmount(amount)}</b></span>
+                        ))}
+                      </div>
+                    ) : <p>No giving recorded for this period.</p>}
+                  </div>
+                  <div className="member-finance-transactions">
+                    <h4>Recent transactions</h4>
+                    {financialLoading ? (
+                      <div className="table-state">Loading financial activity…</div>
+                    ) : linkedFinanceRecords.length === 0 ? (
+                      <p>No financial records are linked to this member. Select this member in the Finance activity form when recording a payment.</p>
+                    ) : filteredMemberFinance.length === 0 ? (
+                      <p>No transactions match the selected period and category.</p>
+                    ) : (
+                      <div>
+                        {filteredMemberFinance.slice(0, 20).map((record) => {
+                          const expense = isMemberFinanceExpense(record);
+                          return (
+                            <article key={record.id}>
+                              <span className={`member-finance-transaction-icon ${expense ? "member-finance-expense" : "member-finance-income"}`}>
+                                <CircleDollarSign size={15} />
+                              </span>
+                              <span className="member-finance-transaction-detail">
+                                <strong>{memberFinanceCategory(record)}</strong>
+                                <small>{record.description || "No description"} · {record.paymentMethod || "Payment method not recorded"}</small>
+                              </span>
+                              <span className="member-finance-transaction-date">{record.date ? formatServiceDate(record.date) : "Date not recorded"}</span>
+                              <strong className={expense ? "member-finance-amount-expense" : "member-finance-amount-income"}>
+                                {expense ? "−" : "+"}{formatGhsAmount(Number.isFinite(record.amountPesewas) ? record.amountPesewas : 0)}
+                              </strong>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              ) : <p className="attendance-range-error">The start date must be on or before the end date.</p>}
+            </section>
+          )}
         </div>
       </section>
     </div>
@@ -1245,6 +2371,36 @@ function Field({ label, required, children }) {
       <span>{label}{required && <b> *</b>}</span>
       {children}
     </label>
+  );
+}
+
+function ParentLivingCheckbox({ parent, value = "", onChange }) {
+  return (
+    <div className="parent-living-control">
+      <label className="member-status-option">
+        <input
+          type="checkbox"
+          checked={value === "Yes"}
+          onChange={(event) => onChange(event.target.checked ? "Yes" : "No")}
+        />
+        <span>{parent} is living</span>
+      </label>
+      <span className="parent-living-status">
+        {value === "Yes" ? "Living" : value === "No" ? "Not living" : "Not recorded"}
+      </span>
+      <div className="parent-living-actions">
+        {value !== "No" && (
+          <button type="button" className="text-button" onClick={() => onChange("No")}>
+            Mark not living
+          </button>
+        )}
+        {value && (
+          <button type="button" className="text-button" onClick={() => onChange("")}>
+            Clear
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1397,21 +2553,24 @@ export default function App() {
   const [authError, setAuthError] = useState("");
   const [members, setMembers] = useState([]);
   const [membersLoading, setMembersLoading] = useState(true);
+  const [membersReady, setMembersReady] = useState(false);
   const [visitorRecords, setVisitorRecords] = useState([]);
   const [visitorsLoading, setVisitorsLoading] = useState(true);
   const [financialRecords, setFinancialRecords] = useState([]);
   const [financialLoading, setFinancialLoading] = useState(true);
   const [attendanceEvents, setAttendanceEvents] = useState([]);
   const [attendanceLoading, setAttendanceLoading] = useState(true);
+  const [activityRecordsReady, setActivityRecordsReady] = useState(false);
   const [dataError, setDataError] = useState("");
   const [activePage, setActivePage] = useState("Dashboard");
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("All categories");
-  const [ageFilter, setAgeFilter] = useState("all");
-  const [genderFilter, setGenderFilter] = useState("all");
+  const [memberFilters, setMemberFilters] = useState(EMPTY_MEMBER_FILTERS);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
+  const [editingMember, setEditingMember] = useState(null);
+  const [editingPrivateContacts, setEditingPrivateContacts] = useState(null);
+  const [loadingEditMemberId, setLoadingEditMemberId] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [teamMembers, setTeamMembers] = useState([]);
   const [teamLoading, setTeamLoading] = useState(false);
@@ -1425,7 +2584,11 @@ export default function App() {
   const [privateMemberContacts, setPrivateMemberContacts] = useState(null);
   const [privateContactsLoading, setPrivateContactsLoading] = useState(false);
   const [privateContactsError, setPrivateContactsError] = useState("");
+  const [memberFinancialTarget, setMemberFinancialTarget] = useState(null);
+  const [memberFinancialTargetLoading, setMemberFinancialTargetLoading] = useState(false);
+  const [savingFinancialTargets, setSavingFinancialTargets] = useState(false);
   const [focusService, setFocusService] = useState(0);
+  const [activityDateKey, setActivityDateKey] = useState(() => localDateKey(new Date()));
 
   useEffect(() => onAuthStateChanged(auth, (nextUser) => {
     setUser(nextUser);
@@ -1434,6 +2597,14 @@ export default function App() {
     setAuthLoading(false);
     setAuthError("");
   }), []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const today = localDateKey(new Date());
+      setActivityDateKey((current) => current === today ? current : today);
+    }, 60 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -1496,8 +2667,12 @@ export default function App() {
   }, [user, db]);
 
   useEffect(() => {
-    if (!user || !profile || !db) return undefined;
+    if (!user || !profile || !db) {
+      setMembersReady(false);
+      return undefined;
+    }
     setMembersLoading(true);
+    setMembersReady(false);
     setDataError("");
     return onSnapshot(
       collection(db, "members"),
@@ -1507,18 +2682,31 @@ export default function App() {
           ...document.data(),
         })));
         setMembersLoading(false);
+        setMembersReady(true);
       },
       (error) => {
         setDataError(`Could not load member records: ${error.message}`);
         setMembersLoading(false);
+        setMembersReady(false);
       },
     );
   }, [user, profile, db]);
 
   useEffect(() => {
-    if (!user || !profile || !db) return undefined;
+    if (!user || !profile || !db) {
+      setActivityRecordsReady(false);
+      return undefined;
+    }
+    setActivityRecordsReady(false);
     const unsubscribers = [];
-    const subscribe = (collectionName, update, label, setLoading) => {
+    const readiness = {
+      attendance: false,
+      finance: !FINANCE_ROLES.has(profile.role),
+    };
+    const updateReadiness = () => {
+      setActivityRecordsReady(readiness.attendance && readiness.finance);
+    };
+    const subscribe = (collectionName, update, label, setLoading, readyKey) => {
       setLoading(true);
       unsubscribers.push(onSnapshot(
         collection(db, collectionName),
@@ -1528,17 +2716,26 @@ export default function App() {
             ...document.data(),
           })));
           setLoading(false);
+          if (readyKey) {
+            readiness[readyKey] = true;
+            updateReadiness();
+          }
         },
         (error) => {
           setDataError(`Could not load ${label}: ${error.message}`);
           setLoading(false);
+          if (readyKey) {
+            readiness[readyKey] = false;
+            updateReadiness();
+          }
         },
       ));
     };
     subscribe("visitors", setVisitorRecords, "visitor records", setVisitorsLoading);
-    subscribe("attendance_events", setAttendanceEvents, "attendance trends", setAttendanceLoading);
+    subscribe("attendance_events", setAttendanceEvents, "attendance trends", setAttendanceLoading, "attendance");
     if (FINANCE_ROLES.has(profile.role)) {
-      subscribe("financial_transactions", setFinancialRecords, "financial overview", setFinancialLoading);
+      readiness.attendance = false;
+      subscribe("financial_transactions", setFinancialRecords, "financial overview", setFinancialLoading, "finance");
     } else {
       setFinancialRecords([]);
       setFinancialLoading(false);
@@ -1570,6 +2767,7 @@ export default function App() {
   }, [user, profile?.role, db, activePage]);
 
   const canEdit = WRITABLE_ROLES.has(profile?.role);
+  const canDeleteMembers = profile?.role === "super_admin";
   useEffect(() => {
     if (!db || !selectedMemberId || !canEdit) {
       setPrivateMemberContacts(null);
@@ -1591,6 +2789,26 @@ export default function App() {
       },
     );
   }, [db, selectedMemberId, canEdit]);
+  useEffect(() => {
+    if (!db || !selectedMemberId || !FINANCE_ROLES.has(profile?.role)) {
+      setMemberFinancialTarget(null);
+      setMemberFinancialTargetLoading(false);
+      return undefined;
+    }
+    setMemberFinancialTarget(null);
+    setMemberFinancialTargetLoading(true);
+    return onSnapshot(
+      doc(db, "member_financial_targets", selectedMemberId),
+      (snapshot) => {
+        setMemberFinancialTarget(snapshot.exists() ? snapshot.data() : null);
+        setMemberFinancialTargetLoading(false);
+      },
+      (error) => {
+        setDataError(`Could not load this member’s financial targets: ${error.message}`);
+        setMemberFinancialTargetLoading(false);
+      },
+    );
+  }, [db, selectedMemberId, profile?.role]);
   const canManageChurchRecords = [
     "super_admin",
     "church_admin",
@@ -1598,25 +2816,83 @@ export default function App() {
     "data_entry_officer",
   ].includes(profile?.role);
   const canManageFinances = FINANCE_ROLES.has(profile?.role);
+  const canCalculateMembershipActivity =
+    canManageFinances && membersReady && activityRecordsReady;
+  const membersWithActivityStatus = useMemo(() => {
+    if (!canCalculateMembershipActivity) return members;
+    return members.map((member) => {
+      const activityBasedStatus = getMembershipActivityStatus(
+        member.id,
+        attendanceEvents,
+        financialRecords,
+        churchSettings.financeCategories,
+        activityDateKey,
+      );
+      return {
+        ...member,
+        activityBasedStatus,
+        membershipStatus: member.membershipStatus === "Left"
+          ? "Left"
+          : activityBasedStatus,
+      };
+    });
+  }, [
+    canCalculateMembershipActivity,
+    members,
+    attendanceEvents,
+    financialRecords,
+    churchSettings.financeCategories,
+    activityDateKey,
+  ]);
+  useEffect(() => {
+    if (!canCalculateMembershipActivity || !db || !members.length) return;
+    const statusUpdates = membersWithActivityStatus.flatMap((member, index) =>
+      members[index].membershipStatus === "Left" ||
+      members[index].membershipStatus === member.membershipStatus
+        ? []
+        : [{ id: member.id, membershipStatus: member.membershipStatus }],
+    );
+    if (!statusUpdates.length) return;
+    const syncActivityStatuses = async () => {
+      try {
+        for (let offset = 0; offset < statusUpdates.length; offset += 450) {
+          const batch = writeBatch(db);
+          for (const update of statusUpdates.slice(offset, offset + 450)) {
+            batch.update(doc(db, "members", update.id), {
+              membershipStatus: update.membershipStatus,
+            });
+          }
+          await batch.commit();
+        }
+      } catch (error) {
+        setDataError(`Could not update activity-based membership statuses: ${error.message}`);
+      }
+    };
+    void syncActivityStatuses();
+  }, [canCalculateMembershipActivity, db, members, membersWithActivityStatus]);
   const reportLoading = membersLoading || attendanceLoading || visitorsLoading || (canManageFinances && financialLoading);
   const filteredMembers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase();
-    return members.filter((member) => {
+    const minimumAge = memberFilters.ageMin === "" ? null : Number(memberFilters.ageMin);
+    const maximumAge = memberFilters.ageMax === "" ? null : Number(memberFilters.ageMax);
+    const validAgeRange = minimumAge === null || maximumAge === null || minimumAge <= maximumAge;
+    return membersWithActivityStatus.filter((member) => {
       const age = getAge(member.dateOfBirth);
-      const matchesCategory =
-        categoryFilter === "All categories" ||
-        getMemberGroup(member) === categoryFilter ||
-        member.category === categoryFilter;
-      const matchesAge =
-        ageFilter === "all" ||
-        (age !== null && (
-          (ageFilter === "children" && age >= 1 && age <= 17) ||
-          (ageFilter === "youth" && age >= 18 && age <= 30)
-        ));
-      const matchesGender =
-        genderFilter === "all" ||
-        (genderFilter === "men" && member.gender === "Male") ||
-        (genderFilter === "women" && member.gender === "Female");
+      const matchesFields = MEMBER_DIRECTORY_FILTER_FIELDS.every(({ key }) => {
+        const selectedValue = memberFilters[key];
+        if (!selectedValue) return true;
+        const value = getMemberDirectoryFilterValue(member, key, churchSettings.duesGroups);
+        return selectedValue === MISSING_FILTER_VALUE
+          ? !value
+          : value === selectedValue;
+      });
+      const matchesTag = !memberFilters.memberTag ||
+        (memberFilters.memberTag === NO_MEMBER_TAGS_FILTER_VALUE
+          ? !MEMBER_STATUSES.some(({ field }) => member[field] === true)
+          : member[memberFilters.memberTag] === true);
+      const matchesAgeRange = validAgeRange &&
+        (minimumAge === null || (age !== null && age >= minimumAge)) &&
+        (maximumAge === null || (age !== null && age <= maximumAge));
       const searchValues = [
         member.memberId,
         memberName(member),
@@ -1624,60 +2900,78 @@ export default function App() {
         member.branch,
         member.department,
         member.gender,
+        getMemberGroup(member),
+        getMemberAffiliation(member),
+        getMemberSabbathClass(member),
+        getMemberDuesGroup(member, churchSettings.duesGroups)?.name,
+        getMemberDuesGroup(member, churchSettings.duesGroups)?.leader,
+        member.position,
+        member.program,
+        member.educationLevel,
+        member.maritalStatus,
+        member.employmentStatus,
+        member.occupation,
+        member.churchStatus,
         member.phone,
         member.email,
         member.membershipStatus,
         member.baptismStatus,
       ];
-      return matchesCategory && matchesAge && matchesGender &&
+      return matchesFields && matchesTag && matchesAgeRange &&
         (!query || searchValues.some((value) =>
           String(value || "").toLocaleLowerCase().includes(query),
         ));
     });
-  }, [members, search, categoryFilter, ageFilter, genderFilter]);
+  }, [membersWithActivityStatus, search, memberFilters, churchSettings.duesGroups]);
+  const activeMemberFilterCount = Object.values(memberFilters).filter(Boolean).length;
   const memberStatusTotals = useMemo(() => ({
     students: members.filter((member) => member.isStudent === true).length,
     workers: members.filter((member) => member.isWorker === true).length,
     apprentices: members.filter((member) => member.isApprentice === true).length,
   }), [members]);
   const membershipAnalytics = useMemo(() => {
+    const mainStreamMembers = membersWithActivityStatus.filter(isMainStreamMember);
+    const mainStreamBaptized = mainStreamMembers.filter((member) => member.baptismStatus === "Baptized").length;
+    const mainStreamNotBaptized = mainStreamMembers.filter((member) => member.baptismStatus === "Not baptized").length;
     const groupItems = CATEGORIES.map((category) => ({
       label: category,
-      value: members.filter((member) => getMemberGroup(member) === category).length,
+      value: membersWithActivityStatus.filter((member) => getMemberGroup(member) === category).length,
     }));
-    const unassigned = members.filter((member) => !getMemberGroup(member)).length;
+    const unassigned = membersWithActivityStatus.filter((member) => !getMemberGroup(member)).length;
     if (unassigned) groupItems.push({ label: "Unassigned", value: unassigned });
-    const distributions = (field, values) => values.map((value) => ({
+    const distributions = (field, values, source = membersWithActivityStatus) => values.map((value) => ({
       label: value,
-      value: members.filter((member) => member[field] === value).length,
+      value: source.filter((member) => member[field] === value).length,
     })).filter((item) => item.value);
     const departments = new Map();
-    for (const member of members) {
+    for (const member of membersWithActivityStatus) {
       const department = member.department?.trim();
       if (department) departments.set(department, (departments.get(department) || 0) + 1);
     }
-    const joinedMembers = members
+    const joinedMembers = membersWithActivityStatus
       .map((member) => ({ member, date: getMemberJoinDate(member) }))
       .filter(({ date }) => date);
-    const recentlyAdded = members
+    const recentlyAdded = membersWithActivityStatus
       .map((member) => ({ member, date: getMemberCreatedDate(member) }))
       .filter(({ date }) => date);
     return {
-      total: members.length,
-      active: members.filter((member) => member.membershipStatus === "Active").length,
-      inactiveOrLeft: members.filter((member) =>
+      total: membersWithActivityStatus.length,
+      active: membersWithActivityStatus.filter((member) => member.membershipStatus === "Active").length,
+      inactiveOrLeft: membersWithActivityStatus.filter((member) =>
         ["Inactive", "Left"].includes(member.membershipStatus),
       ).length,
-      membershipNotRecorded: members.filter((member) =>
+      membershipNotRecorded: membersWithActivityStatus.filter((member) =>
         !["Active", "Inactive", "Left"].includes(member.membershipStatus),
       ).length,
-      baptized: members.filter((member) => member.baptismStatus === "Baptized").length,
-      notBaptized: members.filter((member) => member.baptismStatus === "Not baptized").length,
-      baptismNotRecorded: members.filter((member) =>
-        !["Baptized", "Not baptized"].includes(member.baptismStatus),
-      ).length,
+      mainStreamBaptism: {
+        total: mainStreamMembers.length,
+        baptized: mainStreamBaptized,
+        notBaptized: mainStreamNotBaptized,
+        notRecorded: mainStreamMembers.length - mainStreamBaptized - mainStreamNotBaptized,
+      },
+      mainStreamTotal: mainStreamMembers.length,
       groups: groupItems,
-      maritalStatus: distributions("maritalStatus", ["Single", "Married", "Divorced"]),
+      maritalStatus: distributions("maritalStatus", ["Single", "Married", "Divorced"], mainStreamMembers),
       employment: distributions("employmentStatus", ["Employed", "Self Employed", "Unemployed"]),
       departments: [...departments]
         .map(([label, value]) => ({ label, value }))
@@ -1690,8 +2984,8 @@ export default function App() {
         .sort((left, right) => right.date - left.date)
         .slice(0, 5),
     };
-  }, [members]);
-  const selectedMember = members.find((member) => member.id === selectedMemberId) || null;
+  }, [membersWithActivityStatus]);
+  const selectedMember = membersWithActivityStatus.find((member) => member.id === selectedMemberId) || null;
   const legacyCategories = useMemo(
     () => [...new Set(members
       .filter((member) => member.category && !getMemberGroup(member))
@@ -1701,6 +2995,13 @@ export default function App() {
   const legacyGroupCount = members.filter(
     (member) => member.category && !getMemberGroup(member),
   ).length;
+  const memberDirectoryFilterOptions = useMemo(
+    () => Object.fromEntries(MEMBER_DIRECTORY_FILTER_FIELDS.map(({ key }) => [
+      key,
+      getMemberDirectoryFilterOptions(membersWithActivityStatus, key, churchSettings.duesGroups),
+    ])),
+    [membersWithActivityStatus, churchSettings.duesGroups],
+  );
 
   const dashboardAnalytics = useMemo(() => {
     const months = sixMonthRange();
@@ -1728,8 +3029,8 @@ export default function App() {
       const month = attendanceByMonth.get(event.date?.slice(0, 7));
       if (!month) continue;
       for (const status of Object.values(event.memberMarks || {})) {
-        if (["present", "absent", "excused"].includes(status)) month.marked += 1;
-        if (status === "present") month.present += 1;
+        if (["present", "late", "absent", "excused"].includes(status)) month.marked += 1;
+        if (status === "present" || status === "late") month.present += 1;
       }
     }
     const birthdays = members
@@ -1762,22 +3063,90 @@ export default function App() {
     }
   }
 
-  async function handleSaveMember(form) {
+  async function handleEditMember(member) {
+    if (!canEdit) return;
+    setLoadingEditMemberId(member.id);
+    setDataError("");
+    setMemberNotice("");
+    try {
+      const contactsSnapshot = await getDoc(doc(db, "member_private_contacts", member.id));
+      setEditingMember(member);
+      setEditingPrivateContacts(contactsSnapshot.exists() ? contactsSnapshot.data() : null);
+      setFormError("");
+      setShowForm(true);
+    } catch (error) {
+      const detail = error.code === "permission-denied"
+        ? "Firestore denied access to this member’s private details. Publish the latest firestore.rules and confirm your account can manage members."
+        : error.message;
+      setDataError(`Could not open this member for editing: ${detail}`);
+    } finally {
+      setLoadingEditMemberId("");
+    }
+  }
+
+  async function handleDeleteMember(member) {
+    if (!canDeleteMembers) return;
+    const name = memberName(member) || "this member";
+    if (!window.confirm(`Permanently delete ${name} and their private contact details? Historical attendance records will remain.`)) {
+      return;
+    }
+    setUpdatingMemberId(member.id);
+    setDataError("");
+    setMemberNotice("");
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, "members", member.id));
+      batch.delete(doc(db, "member_private_contacts", member.id));
+      await batch.commit();
+      setMemberNotice(`${name} was deleted. Historical attendance records were kept.`);
+      if (selectedMemberId === member.id) setSelectedMemberId("");
+    } catch (error) {
+      const detail = error.code === "permission-denied"
+        ? "Firestore denied this deletion. Only a Super Administrator can delete members; confirm your role and published rules."
+        : error.message;
+      setDataError(`Could not delete member: ${detail}`);
+    } finally {
+      setUpdatingMemberId("");
+    }
+  }
+
+  async function handleSaveMember(form, member = null) {
     const age = getAge(form.dateOfBirth);
     if (age === null) {
       setFormError("Enter a valid date of birth that is not in the future.");
       return;
     }
+    if (
+      form.hasChildren &&
+      (!form.children.length ||
+        form.children.some((child) =>
+          !child.name.trim() ||
+          getAge(child.dateOfBirth) === null ||
+          !["Female", "Male", "Prefer not to say"].includes(child.gender),
+        ))
+    ) {
+      setFormError("Complete the name, valid date of birth, and gender for each child.");
+      return;
+    }
     const category = getAgeGroup(age) || (age < 4 ? form.category : "");
-    const sabbathClass = category === "Sabbath school" ? form.sabbathClass : "";
-    if (category === "Sabbath school" && !sabbathClass) {
+    const churchAffiliation = category === "YoKA"
+      ? form.churchAffiliation || (SABBATH_SCHOOL_CLASSES.includes(form.sabbathClass) ? "Sabbath school" : "")
+      : "";
+    const sabbathClass = category === "Sabbath school" || (category === "YoKA" && churchAffiliation === "Sabbath school")
+      ? form.sabbathClass
+      : "";
+    if (
+      (category === "Sabbath school" || (category === "YoKA" && churchAffiliation === "Sabbath school")) &&
+      !sabbathClass
+    ) {
       setFormError("Select a Sabbath school class for this member.");
       return;
     }
-    const duplicate = members.find((member) =>
-      member.firstName?.trim().toLocaleLowerCase() === form.firstName.trim().toLocaleLowerCase() &&
-      member.surname?.trim().toLocaleLowerCase() === form.surname.trim().toLocaleLowerCase() &&
-      member.dateOfBirth === form.dateOfBirth &&
+    const duplicate = members.find((record) =>
+      record.id !== member?.id &&
+      record.firstName?.trim().toLocaleLowerCase() === form.firstName.trim().toLocaleLowerCase() &&
+      record.surname?.trim().toLocaleLowerCase() === form.surname.trim().toLocaleLowerCase() &&
+      record.dateOfBirth === form.dateOfBirth &&
       Boolean(form.dateOfBirth),
     );
     if (duplicate) {
@@ -1787,8 +3156,10 @@ export default function App() {
     setSaving(true);
     setFormError("");
     try {
-      const memberRef = doc(collection(db, "members"));
-      const memberId = `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
+      const memberRef = member
+        ? doc(db, "members", member.id)
+        : doc(collection(db, "members"));
+      const memberId = member?.memberId || `BP-${new Date().getFullYear()}-${memberRef.id.slice(0, 6).toUpperCase()}`;
       const memberData = {
         memberId,
         firstName: form.firstName.trim(),
@@ -1796,7 +3167,13 @@ export default function App() {
         surname: form.surname.trim(),
         gender: form.gender,
         dateOfBirth: form.dateOfBirth,
+        placeOfBirth: form.placeOfBirth.trim(),
+        homeTown: form.homeTown.trim(),
+        region: form.region.trim(),
+        residentialAddress: form.residentialAddress.trim(),
         category,
+        churchAffiliation,
+        duesGroupId: form.duesGroupId || "",
         sabbathClass,
         isStudent: form.isStudent,
         isWorker: form.isWorker,
@@ -1806,33 +3183,65 @@ export default function App() {
         community: form.community.trim(),
         branch: form.branch.trim(),
         department: form.department.trim(),
+        specialGroup: form.specialGroup,
         position: form.position === "Other" ? form.otherPosition.trim() : form.position,
         program: form.educationLevel && form.educationLevel !== "None" ? form.program.trim() : "",
         educationLevel: form.educationLevel,
         maritalStatus: form.maritalStatus,
         employmentStatus: form.employmentStatus,
         occupation: form.occupation.trim(),
+        baptismDate: form.baptismDate || "",
+        baptismPlace: form.baptismPlace.trim(),
+        baptizedBy: form.baptizedBy.trim(),
+        isTransferring: form.isTransferring,
+        previousChurchName: form.isTransferring ? form.previousChurchName.trim() : "",
+        previousChurchLocation: form.isTransferring ? form.previousChurchLocation.trim() : "",
         churchStatus: form.churchStatus,
         membershipDate: form.membershipDate || null,
         membershipStatus: form.membershipStatus,
         baptismStatus: form.baptismStatus,
-        createdAt: serverTimestamp(),
-        createdBy: user.uid,
       };
       const privateContacts = {
         fatherName: form.fatherName.trim(),
         fatherPhone: form.fatherPhone.trim(),
+        fatherReligion: form.fatherReligion.trim(),
+        fatherOccupation: form.fatherOccupation.trim(),
+        fatherLiving: form.fatherLiving,
         motherName: form.motherName.trim(),
         motherPhone: form.motherPhone.trim(),
+        motherReligion: form.motherReligion.trim(),
+        motherOccupation: form.motherOccupation.trim(),
+        motherLiving: form.motherLiving,
+        parentsLiving: combineParentLivingStatuses(form.fatherLiving, form.motherLiving, form.parentsLiving),
         nextOfKinName: form.nextOfKinName.trim(),
         nextOfKinRelationship: form.nextOfKinRelationship.trim(),
         nextOfKinPhone: form.nextOfKinPhone.trim(),
         emergencyContactName: form.emergencyContactName.trim(),
         emergencyContactPhone: form.emergencyContactPhone.trim(),
+        hasChildren: form.hasChildren,
+        children: form.hasChildren
+          ? form.children.map((child) => ({
+            name: child.name.trim(),
+            dateOfBirth: child.dateOfBirth,
+            gender: child.gender,
+            phone: child.phone.trim(),
+          }))
+          : [],
       };
       const batch = writeBatch(db);
-      batch.set(memberRef, memberData);
-      if (Object.values(privateContacts).some(Boolean)) {
+      if (member) {
+        batch.update(memberRef, memberData);
+      } else {
+        batch.set(memberRef, {
+          ...memberData,
+          createdAt: serverTimestamp(),
+          createdBy: user.uid,
+        });
+      }
+      const hasPrivateContacts = Object.entries(privateContacts).some(([field, value]) =>
+        field === "children" ? value.length > 0 : Boolean(value),
+      );
+      if (member || hasPrivateContacts) {
         batch.set(doc(db, "member_private_contacts", memberRef.id), {
           ...privateContacts,
           updatedAt: serverTimestamp(),
@@ -1841,14 +3250,32 @@ export default function App() {
       }
       await batch.commit();
       setShowForm(false);
+      setEditingMember(null);
+      setEditingPrivateContacts(null);
+      setMemberNotice(member ? "Member details updated." : "");
     } catch (error) {
       const message = error.code === "permission-denied"
         ? "Firestore blocked this save. Publish the latest firestore.rules and confirm your account has permission to manage members."
         : error.message;
-      setFormError(`Could not save this member: ${message}`);
+      setFormError(`Could not ${member ? "update" : "save"} this member: ${message}`);
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleOpenNewMemberForm() {
+    setEditingMember(null);
+    setEditingPrivateContacts(null);
+    setFormError("");
+    setDataError("");
+    setShowForm(true);
+  }
+
+  function handleCloseMemberForm() {
+    if (saving) return;
+    setEditingMember(null);
+    setEditingPrivateContacts(null);
+    setShowForm(false);
   }
 
   async function handleAssignGroup(memberId, category) {
@@ -1860,6 +3287,7 @@ export default function App() {
       await updateDoc(doc(db, "members", memberId), {
         category,
         sabbathClass: category === "Sabbath school" ? getMemberSabbathClass(member || {}) : "",
+        churchAffiliation: "",
       });
       setMemberNotice("Church group updated.");
     } catch (error) {
@@ -1895,7 +3323,10 @@ export default function App() {
           ? "Baptism status updated."
           : "Member status updated.");
     } catch (error) {
-      setDataError(`Could not update member status: ${error.message}`);
+      const detail = error.code === "permission-denied"
+        ? "Firestore denied this update. Publish the latest firestore.rules and confirm your account can manage members."
+        : error.message;
+      setDataError(`Could not update member status: ${detail}`);
     } finally {
       setUpdatingMemberId("");
     }
@@ -1908,24 +3339,57 @@ export default function App() {
     try {
       await setDoc(doc(db, "member_private_contacts", memberId), {
         ...contacts,
+        fatherLiving: contacts.fatherLiving || "",
+        motherLiving: contacts.motherLiving || "",
+        parentsLiving: combineParentLivingStatuses(
+          contacts.fatherLiving,
+          contacts.motherLiving,
+          contacts.parentsLiving,
+        ),
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
       }, { merge: true });
       setMemberNotice("Family and emergency contacts updated.");
       return true;
     } catch (error) {
-      setDataError(`Could not save private contact details: ${error.message}`);
+      const detail = error.code === "permission-denied"
+        ? "Firestore denied this write. Publish the latest firestore.rules and confirm your account can manage members."
+        : error.message;
+      setDataError(`Could not save private contact details: ${detail}`);
       return false;
     } finally {
       setUpdatingMemberId("");
     }
   }
 
+  async function handleSaveMemberFinancialTargets(categoryTargets) {
+    if (!canManageFinances || !selectedMemberId || !user || !db) return false;
+    setSavingFinancialTargets(true);
+    setDataError("");
+    setMemberNotice("");
+    try {
+      await setDoc(doc(db, "member_financial_targets", selectedMemberId), {
+        memberId: selectedMemberId,
+        categoryTargets,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+      setMemberNotice("Monthly financial targets saved.");
+      return true;
+    } catch (error) {
+      const detail = error.code === "permission-denied"
+        ? "Publish the latest firestore.rules and confirm your account can manage finances."
+        : error.message;
+      setDataError(`Could not save member financial targets: ${detail}`);
+      return false;
+    } finally {
+      setSavingFinancialTargets(false);
+    }
+  }
+
   function handleViewMember(member) {
     setSearch(member.memberId || memberName(member));
-    setCategoryFilter("All categories");
-    setAgeFilter("all");
-    setGenderFilter("all");
+    setMemberFilters({ ...EMPTY_MEMBER_FILTERS });
     setActivePage("Membership");
   }
 
@@ -1954,11 +3418,16 @@ export default function App() {
       }
       return true;
     } catch (error) {
+      const genericInternalError =
+        error.code === "functions/internal" &&
+        (!error.message || /^internal(?:\s*\[\d+\])?$/i.test(error.message.trim()));
       const message = error.code === "functions/already-exists"
         ? "An account with this email address already exists."
         : error.code === "functions/permission-denied"
           ? "Only a Super Administrator can create team accounts."
-          : error.message;
+          : genericInternalError
+            ? "The team-account service failed. Confirm createTeamUser is deployed in us-central1 and check its Cloud Function logs."
+            : error.message;
       setTeamError(`Could not create team account: ${message}`);
       return false;
     } finally {
@@ -2106,7 +3575,7 @@ export default function App() {
               db={db}
               user={user}
               profile={profile}
-              members={members}
+              members={membersWithActivityStatus}
               settings={churchSettings}
               section={activePage}
               focusService={focusService}
@@ -2115,7 +3584,8 @@ export default function App() {
             <ReportsPage
               db={db}
               profile={profile}
-              members={members}
+              settings={churchSettings}
+              members={membersWithActivityStatus}
               attendanceEvents={attendanceEvents}
               financialRecords={financialRecords}
               visitorRecords={visitorRecords}
@@ -2136,7 +3606,7 @@ export default function App() {
                   <h1>Good day{profile.displayName ? `, ${profile.displayName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1>
                   <p>Here’s what’s happening across your church community.</p>
                 </div>
-                {canEdit && <button className="button button-primary" onClick={() => { setFormError(""); setShowForm(true); }}><Plus size={17} /> Add a member</button>}
+                {canEdit && <button className="button button-primary" onClick={handleOpenNewMemberForm}><Plus size={17} /> Add a member</button>}
               </section>
               <section className="quick-actions-section" aria-label="Dashboard quick actions">
                 <div className="quick-actions-heading">
@@ -2145,7 +3615,7 @@ export default function App() {
                 <div className="quick-actions-grid">
                   <button
                     className="quick-action-card quick-action-card-green"
-                    onClick={() => { setFormError(""); setShowForm(true); }}
+                    onClick={handleOpenNewMemberForm}
                     disabled={!canEdit}
                     title={!canEdit ? "Your role cannot add members" : undefined}
                   >
@@ -2234,7 +3704,7 @@ export default function App() {
               </section>
 
               <AbsenteeMonitoring
-                members={members}
+                members={membersWithActivityStatus}
                 attendanceEvents={attendanceEvents}
                 loading={membersLoading || attendanceLoading}
                 canExport={canEdit}
@@ -2247,8 +3717,9 @@ export default function App() {
                   <button className="text-button" onClick={() => setActivePage("Membership")}>View membership <ArrowUpRight size={15} /></button>
                 </div>
                 <MemberTable
-                  members={[...members].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 5)}
-                  loading={membersLoading}
+                  members={[...membersWithActivityStatus].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).slice(0, 5)}
+                  duesGroups={churchSettings.duesGroups}
+                  loading={membersLoading || (canManageFinances && !activityRecordsReady)}
                   compact
                   canEdit={canEdit}
                   onOpenProfile={handleOpenMemberProfile}
@@ -2264,9 +3735,9 @@ export default function App() {
                 <div>
                   <span className="eyebrow">YOUR CHURCH COMMUNITY</span>
                   <h1>Membership register</h1>
-                  <p>Manage church members, contact information, and church groups.</p>
+                  <p>Manage church members, age groups, and church affiliations.</p>
                 </div>
-                {canEdit && <button className="button button-primary" onClick={() => { setFormError(""); setShowForm(true); }}><Plus size={17} /> Add a member</button>}
+                {canEdit && <button className="button button-primary" onClick={handleOpenNewMemberForm}><Plus size={17} /> Add a member</button>}
               </section>
               {legacyGroupCount > 0 && activePage === "Membership" && (
                 <div className="notice-warning">
@@ -2277,7 +3748,7 @@ export default function App() {
               <MembershipOverview
                 analytics={membershipAnalytics}
                 attendanceEvents={attendanceEvents}
-                loading={membersLoading}
+                loading={membersLoading || (canManageFinances && !activityRecordsReady)}
                 onOpenProfile={handleOpenMemberProfile}
               />
               <section className="membership-stat-grid" aria-label="Member status totals">
@@ -2292,25 +3763,110 @@ export default function App() {
                 </div>
                 <div className="member-toolbar">
                   <div className="search-box"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, branch, community…" aria-label="Search members" /></div>
-                  <label className="filter-select"><span className="sr-only">Filter by church group</span><select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}><option>All categories</option>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}{legacyCategories.map((category) => <option key={category} value={category}>Needs group: {category}</option>)}</select><ChevronDown size={15} /></label>
-                  <label className="filter-select"><span className="sr-only">Filter by age group</span><select value={ageFilter} onChange={(event) => setAgeFilter(event.target.value)}><option value="all">All age groups</option><option value="children">Children (1–17)</option><option value="youth">Youth (18–30)</option></select><ChevronDown size={15} /></label>
-                  <label className="filter-select"><span className="sr-only">Filter by gender</span><select value={genderFilter} onChange={(event) => setGenderFilter(event.target.value)}><option value="all">All genders</option><option value="men">Men</option><option value="women">Women</option></select><ChevronDown size={15} /></label>
                   <span className="result-count">{filteredMembers.length} {filteredMembers.length === 1 ? "member" : "members"}</span>
                   {canEdit && (
                     <div className="directory-actions">
-                      <button className="button button-quiet directory-action" onClick={() => exportMembersCsv(filteredMembers)} disabled={membersLoading || !filteredMembers.length}><Download size={14} /> Export CSV</button>
+                      <button className="button button-quiet directory-action" onClick={() => exportMembersCsv(filteredMembers, churchSettings.duesGroups)} disabled={membersLoading || !filteredMembers.length}><Download size={14} /> Export CSV</button>
                       <button className="button button-quiet directory-action" onClick={() => window.print()} disabled={membersLoading || !filteredMembers.length}><Printer size={14} /> Print / PDF</button>
                     </div>
                   )}
                 </div>
+                <details className="member-filter-panel">
+                  <summary>
+                    <span>Filter members</span>
+                    {activeMemberFilterCount > 0 && <span className="member-filter-count">{activeMemberFilterCount} active</span>}
+                  </summary>
+                  <div className="member-filter-content">
+                    {MEMBER_DIRECTORY_FILTER_FIELDS.map(({ key, label }) => (
+                      <label className="member-filter-control" key={key}>
+                        <span>{label}</span>
+                        <select
+                          value={memberFilters[key]}
+                          onChange={(event) => setMemberFilters((current) => ({
+                            ...current,
+                            [key]: event.target.value,
+                          }))}
+                        >
+                          <option value="">All</option>
+                          {memberDirectoryFilterOptions[key].map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
+                        </select>
+                        <ChevronDown size={14} />
+                      </label>
+                    ))}
+                    <label className="member-filter-control">
+                      <span>Member tags</span>
+                      <select
+                        value={memberFilters.memberTag}
+                        onChange={(event) => setMemberFilters((current) => ({
+                          ...current,
+                          memberTag: event.target.value,
+                        }))}
+                      >
+                        <option value="">All</option>
+                        {MEMBER_STATUSES.map(({ field, label }) => <option key={field} value={field}>{label}</option>)}
+                        <option value={NO_MEMBER_TAGS_FILTER_VALUE}>No tags</option>
+                      </select>
+                      <ChevronDown size={14} />
+                    </label>
+                    <div className="member-age-filter">
+                      <span>Age range</span>
+                      <input
+                        aria-label="Minimum age"
+                        type="number"
+                        min="0"
+                        max="120"
+                        step="1"
+                        placeholder="Min"
+                        value={memberFilters.ageMin}
+                        onChange={(event) => setMemberFilters((current) => ({
+                          ...current,
+                          ageMin: event.target.value,
+                        }))}
+                      />
+                      <input
+                        aria-label="Maximum age"
+                        type="number"
+                        min="0"
+                        max="120"
+                        step="1"
+                        placeholder="Max"
+                        value={memberFilters.ageMax}
+                        onChange={(event) => setMemberFilters((current) => ({
+                          ...current,
+                          ageMax: event.target.value,
+                        }))}
+                      />
+                    </div>
+                    {memberFilters.ageMin !== "" &&
+                      memberFilters.ageMax !== "" &&
+                      Number(memberFilters.ageMin) > Number(memberFilters.ageMax) && (
+                        <p className="member-filter-error" role="alert">Minimum age must not be greater than maximum age.</p>
+                      )}
+                    <button
+                      type="button"
+                      className="button button-quiet member-filter-clear"
+                      disabled={!activeMemberFilterCount}
+                      onClick={() => setMemberFilters({ ...EMPTY_MEMBER_FILTERS })}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                </details>
                 <MemberTable
                   members={filteredMembers}
-                  loading={membersLoading}
+                  duesGroups={churchSettings.duesGroups}
+                  loading={membersLoading || (canManageFinances && !activityRecordsReady)}
                   canEdit={canEdit}
                   onOpenProfile={handleOpenMemberProfile}
                   onAssignGroup={handleAssignGroup}
                   onAssignSabbathClass={handleAssignSabbathClass}
                   onUpdateMemberStatus={handleUpdateMemberStatus}
+                  onEditMember={handleEditMember}
+                  onDeleteMember={handleDeleteMember}
+                  canDelete={canDeleteMembers}
+                  loadingEditMemberId={loadingEditMemberId}
                   updatingMemberId={updatingMemberId}
                 />
               </section>
@@ -2319,14 +3875,33 @@ export default function App() {
           <footer className="page-footer"><span>Made with care for your church community</span><span>BranchPastor <i>·</i> Church management</span></footer>
         </div>
       </main>
-      {showForm && <MemberForm onClose={() => setShowForm(false)} onSave={handleSaveMember} saving={saving} error={formError} departments={churchSettings.departments} />}
+      {showForm && (
+        <MemberForm
+          onClose={handleCloseMemberForm}
+          onSave={(form) => handleSaveMember(form, editingMember)}
+          saving={saving}
+          error={formError}
+          departments={churchSettings.departments}
+          duesGroups={churchSettings.duesGroups}
+          member={editingMember}
+          privateContacts={editingPrivateContacts}
+        />
+      )}
       {selectedMember && ["Dashboard", "Membership"].includes(activePage) && (
         <MemberProfileDialog
           member={selectedMember}
+          duesGroups={churchSettings.duesGroups}
           privateContacts={privateMemberContacts}
           privateContactsLoading={privateContactsLoading}
           privateContactsError={privateContactsError}
           attendanceEvents={attendanceEvents}
+          financialRecords={financialRecords}
+          financialLoading={financialLoading}
+          financeCategories={churchSettings.financeCategories}
+          financialTarget={memberFinancialTarget}
+          financialTargetLoading={memberFinancialTargetLoading}
+          savingFinancialTargets={savingFinancialTargets}
+          canManageFinances={canManageFinances}
           canEdit={canEdit}
           updating={updatingMemberId === selectedMember.id}
           error={dataError}
@@ -2335,6 +3910,7 @@ export default function App() {
           onClose={() => setSelectedMemberId("")}
           onUpdateMemberStatus={handleUpdateMemberStatus}
           onSavePrivateContacts={handleSavePrivateContacts}
+          onSaveFinancialTargets={handleSaveMemberFinancialTargets}
         />
       )}
     </div>
@@ -2378,11 +3954,16 @@ function ModuleStatusPage({ page }) {
 function MemberTable({
   members,
   loading,
+  duesGroups = [],
   compact = false,
   canEdit = false,
   onAssignGroup,
   onAssignSabbathClass,
   onUpdateMemberStatus,
+  onEditMember,
+  onDeleteMember,
+  canDelete = false,
+  loadingEditMemberId = "",
   onOpenProfile,
   updatingMemberId = "",
 }) {
@@ -2393,7 +3974,7 @@ function MemberTable({
   return (
     <div className="table-scroll">
       <table className={compact ? "member-table compact-table" : "member-table"}>
-        <thead><tr><th>MEMBER</th><th>MEMBER TAGS</th><th>MEMBERSHIP</th><th>CHURCH GROUP</th><th>SABBATH CLASS</th><th className="member-extra-column">POSITION</th><th className="member-extra-column">PROGRAM</th><th className="member-extra-column">EDUCATION LEVEL</th><th className="member-extra-column">MARITAL STATUS</th><th className="member-extra-column">EMPLOYMENT</th><th className="member-extra-column">OCCUPATION</th><th className="member-extra-column">CHURCH STATUS</th><th>BRANCH / DEPARTMENT</th><th>COMMUNITY</th><th>AGE</th></tr></thead>
+        <thead><tr><th>MEMBER</th><th>MEMBER TAGS</th><th>MEMBERSHIP</th><th>AGE GROUP</th><th>CHURCH AFFILIATION</th><th>SABBATH CLASS</th><th>DUES GROUP</th><th>GROUP LEADER</th><th className="member-extra-column">POSITION</th><th className="member-extra-column">PROGRAM</th><th className="member-extra-column">EDUCATION LEVEL</th><th className="member-extra-column">MARITAL STATUS</th><th className="member-extra-column">EMPLOYMENT</th><th className="member-extra-column">OCCUPATION</th><th className="member-extra-column">CHURCH STATUS</th><th>BRANCH / DEPARTMENT</th><th>COMMUNITY</th><th>AGE</th>{!compact && <th className="member-actions-column">ACTIONS</th>}</tr></thead>
         <tbody>
           {members.map((member) => (
             <tr key={member.id}>
@@ -2442,8 +4023,10 @@ function MemberTable({
                   </span>
                 )}
               </td>
+              <td>{getMemberAffiliation(member) || "—"}</td>
               <td>
-                {getMemberGroup(member) === "Sabbath school" ? (
+                {getMemberGroup(member) === "Sabbath school" ||
+                (getMemberGroup(member) === "YoKA" && getMemberAffiliation(member) === "Sabbath school") ? (
                   canEdit && !compact ? (
                     <select
                       className="group-assignment-select"
@@ -2458,6 +4041,8 @@ function MemberTable({
                   ) : getMemberSabbathClass(member) || "Class not selected"
                 ) : "—"}
               </td>
+              <td>{getMemberDuesGroup(member, duesGroups)?.name || "—"}</td>
+              <td>{getMemberDuesGroup(member, duesGroups)?.leader || "—"}</td>
               <td className="member-extra-column">{member.position || "—"}</td>
               <td className="member-extra-column">{member.educationLevel && member.educationLevel !== "None" ? member.program || "—" : "—"}</td>
               <td className="member-extra-column">{member.educationLevel || "—"}</td>
@@ -2468,6 +4053,45 @@ function MemberTable({
               <td><div className="school-cell"><strong>{member.branch || "Church branch not recorded"}</strong><span>{member.department || "No department recorded"}</span></div></td>
               <td className="community-cell">{member.community || "—"}</td>
               <td className="age-cell">{getAge(member.dateOfBirth) ?? "—"}</td>
+              {!compact && (
+                <td className="member-actions-column">
+                  <div className="member-row-actions">
+                    <button
+                      type="button"
+                      className="member-row-action"
+                      onClick={() => onOpenProfile(member)}
+                      aria-label={`View ${memberName(member)}`}
+                      title="View member"
+                    >
+                      <Eye size={15} />
+                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="member-row-action"
+                        onClick={() => onEditMember(member)}
+                        disabled={Boolean(loadingEditMemberId) || updatingMemberId === member.id}
+                        aria-label={`Edit ${memberName(member)}`}
+                        title={loadingEditMemberId === member.id ? "Opening member…" : "Edit member"}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                    )}
+                    {canDelete && (
+                      <button
+                        type="button"
+                        className="member-row-action member-row-action-danger"
+                        onClick={() => onDeleteMember(member)}
+                        disabled={loadingEditMemberId === member.id || updatingMemberId === member.id}
+                        aria-label={`Delete ${memberName(member)}`}
+                        title="Delete member"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

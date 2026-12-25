@@ -51,6 +51,15 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
     }));
   }
 
+  function updateDuesGroup(index, field, value) {
+    setDraft((current) => ({
+      ...current,
+      duesGroups: current.duesGroups.map((group, groupIndex) =>
+        groupIndex === index ? { ...group, [field]: value } : group,
+      ),
+    }));
+  }
+
   function addCategory() {
     const id = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     setDraft((current) => ({
@@ -70,6 +79,11 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
       ...category,
       label: category.label.trim(),
       transactionType: category.direction === "expense" ? "expense" : category.transactionType || "other_income",
+    }));
+    const duesGroups = draft.duesGroups.map((group) => ({
+      ...group,
+      name: group.name.trim(),
+      leader: group.leader.trim(),
     }));
     if (!services.length) {
       setError("Keep at least one attendance service.");
@@ -91,6 +105,17 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
       setError("Finance category identifiers must be unique. Remove and re-add duplicate categories.");
       return;
     }
+    if (
+      duesGroups.length !== 5 ||
+      duesGroups.some((group) => !group.name || !group.leader || group.name.length > 80 || group.leader.length > 120)
+    ) {
+      setError("Enter a group name (up to 80 characters) and leader (up to 120 characters) for all five dues groups.");
+      return;
+    }
+    if (new Set(duesGroups.map((group) => group.name.toLocaleLowerCase())).size !== duesGroups.length) {
+      setError("Dues group names must be unique.");
+      return;
+    }
     if (departments.length > 50 || services.length > 30 || financeCategories.length > 50) {
       setError("The maximums are 50 departments, 30 services, and 50 finance categories.");
       return;
@@ -103,6 +128,7 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
         departments,
         services,
         financeCategories,
+        duesGroups,
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
       });
@@ -135,6 +161,33 @@ export default function ChurchSettingsPage({ db, user, profile, settings, settin
           <Field label="Department options">
             <textarea value={departmentsText} onChange={(event) => setDepartmentsText(event.target.value)} rows={8} maxLength={3000} disabled={!canWrite} placeholder={"Choir\nYouth fellowship\nWomen's ministry"} />
           </Field>
+        </section>
+        <section className="panel settings-panel">
+          <div className="panel-heading management-heading">
+            <div className="management-title-wrap"><div className="management-heading-icon"><Users size={17} /></div><div><h2>Dues groups and leaders</h2><p>Update the five group names and their leaders. Member assignments follow these settings.</p></div></div>
+          </div>
+          <div className="settings-dues-group-list">
+            {draft.duesGroups.map((group, index) => (
+              <div className="settings-dues-group-row" key={group.id}>
+                <Field label={`Dues group ${index + 1}`}>
+                  <input
+                    value={group.name}
+                    maxLength={80}
+                    disabled={!canWrite}
+                    onChange={(event) => updateDuesGroup(index, "name", event.target.value)}
+                  />
+                </Field>
+                <Field label={`Group ${index + 1} leader`}>
+                  <input
+                    value={group.leader}
+                    maxLength={120}
+                    disabled={!canWrite}
+                    onChange={(event) => updateDuesGroup(index, "leader", event.target.value)}
+                  />
+                </Field>
+              </div>
+            ))}
+          </div>
         </section>
         <section className="panel settings-panel">
           <div className="panel-heading management-heading">
