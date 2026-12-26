@@ -17,6 +17,7 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
@@ -184,7 +185,7 @@ const TEAM_ROLES = [
   { value: "data_entry_officer", label: "Data entry officer", detail: "Enter permitted information within the assigned workspace" },
   { value: "read_only", label: "Read-only user", detail: "View permitted records and reports" },
 ];
-const SIGNUP_ACCESS_LEVELS = ACCESS_LEVELS.filter((level) => level.value !== "national");
+const SIGNUP_ACCESS_LEVELS = ACCESS_LEVELS;
 
 function getAge(dateOfBirth) {
   if (!dateOfBirth) return null;
@@ -688,7 +689,7 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
     accessLevel: "regional",
     region: "",
     branch: "",
-    workspaceName: "",
+    inviteCode: "",
     email: "",
     password: "",
     confirmPassword: "",
@@ -698,12 +699,46 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
   const isSignup = mode === "signup";
   const formError = localError || error;
   const isBranchSignup = signupForm.accessLevel === "branch";
+  const [registeredBranches, setRegisteredBranches] = useState([]);
+  const [registeredBranchesLoading, setRegisteredBranchesLoading] = useState(false);
+  const [registeredBranchesError, setRegisteredBranchesError] = useState("");
   const signupAccessOptions = SIGNUP_ACCESS_LEVELS.map((level) => ({
     value: level.value,
     label: level.label,
     description: level.detail,
   }));
   const regionOptions = GHANA_REGIONS.map((region) => ({ value: region, label: region }));
+  useEffect(() => {
+    if (!isSignup || !isBranchSignup || !signupForm.region) {
+      setRegisteredBranches([]);
+      setRegisteredBranchesError("");
+      setRegisteredBranchesLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setRegisteredBranchesLoading(true);
+    setRegisteredBranchesError("");
+    import("./team.js")
+      .then(({ listRegisteredBranches }) => listRegisteredBranches(signupForm.region))
+      .then((branches) => {
+        if (!active) return;
+        setRegisteredBranches(branches);
+        setRegisteredBranchesLoading(false);
+      })
+      .catch((branchError) => {
+        if (!active) return;
+        const serviceUnavailable = [
+          "functions/internal",
+          "functions/not-found",
+          "functions/unavailable",
+        ].includes(branchError.code);
+        setRegisteredBranchesError(serviceUnavailable
+          ? "The branch lookup service is unavailable. Deploy the updated Cloud Functions to this Firebase project in us-central1, then reload signup. If it still fails, check the listRegisteredBranches function logs."
+          : `Could not load registered branches: ${branchError.message}`);
+        setRegisteredBranchesLoading(false);
+      });
+    return () => { active = false; };
+  }, [isSignup, isBranchSignup, signupForm.region]);
   useEffect(() => {
     if (isSignup && signupForm.region) return undefined;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return undefined;
@@ -737,15 +772,7 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
   function updateSignup(field, value) {
     setSignupForm((current) => {
       const next = { ...current, [field]: value };
-      if (field === "region") {
-        const previousAutoName = current.region ? regionWorkspaceName(current.region) : "";
-        if (!current.workspaceName || current.workspaceName === previousAutoName) {
-          next.workspaceName = regionWorkspaceName(value);
-        }
-      }
-      if (field === "accessLevel" && value === "branch" && current.region) {
-        next.workspaceName = regionWorkspaceName(current.region);
-      }
+      if (field === "region" || field === "accessLevel") next.branch = "";
       return next;
     });
   }
@@ -779,11 +806,18 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
       return;
     }
     if (signupForm.accessLevel === "branch" && signupForm.branch.trim().length < 2) {
-      setLocalError("Enter the branch you are managing.");
+      setLocalError("Choose a registered branch in your region.");
       return;
     }
-    if (signupForm.accessLevel !== "branch" && signupForm.workspaceName.trim().length < 3) {
-      setLocalError("Enter a workspace name with at least 3 characters.");
+    if (
+      signupForm.accessLevel === "branch" &&
+      !registeredBranches.some((branch) => branch.name === signupForm.branch)
+    ) {
+      setLocalError("Choose a branch that is already registered in your region.");
+      return;
+    }
+    if (signupForm.accessLevel === "regional" && signupForm.inviteCode.trim().length < 16) {
+      setLocalError("Enter the Regional invite code issued by the project owner.");
       return;
     }
     if (signupForm.password.length < 8) {
@@ -798,9 +832,7 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
       accessLevel: signupForm.accessLevel,
       region: signupForm.region,
       branch: signupForm.accessLevel === "branch" ? signupForm.branch.trim() : "",
-      workspaceName: signupForm.accessLevel === "branch"
-        ? regionWorkspaceName(signupForm.region)
-        : signupForm.workspaceName.trim(),
+      inviteCode: signupForm.accessLevel === "regional" ? signupForm.inviteCode.trim() : "",
       displayName: signupForm.displayName.trim(),
       email: signupForm.email.trim(),
       password: signupForm.password,
@@ -826,11 +858,11 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
               </div>
 
               <div className="login-intro">
-                <span className="login-kicker"><Sparkles size={12} aria-hidden="true" /> {isSignup ? "START A REGIONAL WORKSPACE" : "WELCOME BACK"}</span>
-                <h1>{isSignup ? "Create your workspace" : "Log in"}</h1>
+                <span className="login-kicker"><Sparkles size={12} aria-hidden="true" /> {isSignup ? isBranchSignup ? "JOIN A BRANCH WORKSPACE" : "REGIONAL WORKSPACE INVITE" : "WELCOME BACK"}</span>
+                <h1>{isSignup ? "Create your account" : "Log in"}</h1>
                 <p>
                   {isSignup
-                    ? "Choose your region and set up the administrator account for your workspace."
+                    ? "Choose Regional or Branch access. Verify your email to activate your account."
                     : "Sign in to continue managing your church community."}
                 </p>
               </div>
@@ -852,7 +884,7 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                   className={`login-tab${isSignup ? " login-tab-active" : ""}`}
                   onClick={() => switchMode("signup")}
                 >
-                  Create workspace
+                  Sign up
                 </button>
               </div>
 
@@ -941,14 +973,19 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                     <div className="login-field-grid">
                       <label className="login-field">
                         <span>Branch name</span>
-                        <div className="login-input-wrap">
+                        <div className="login-input-wrap login-select-wrap">
                           <Building2 size={16} aria-hidden="true" />
-                          <input
-                            maxLength={120}
+                          <SelectMenu
+                            bare
+                            searchable
+                            className="login-select-menu"
+                            ariaLabel="Registered branch"
                             value={signupForm.branch}
-                            onChange={(event) => updateSignup("branch", event.target.value)}
-                            placeholder="e.g. Kumasi Central"
-                            required
+                            onChange={(value) => updateSignup("branch", value)}
+                            options={registeredBranches.map((branch) => ({ value: branch.name, label: branch.name }))}
+                            placeholder={registeredBranchesLoading ? "Loading branches…" : "Select registered branch"}
+                            searchPlaceholder="Search branches…"
+                            disabled={registeredBranchesLoading || registeredBranches.length === 0}
                           />
                         </div>
                       </label>
@@ -964,17 +1001,24 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                           />
                         </div>
                       </label>
+                      {registeredBranchesError && (
+                        <p className="form-error team-feedback" role="alert">{registeredBranchesError}</p>
+                      )}
+                      {!registeredBranchesLoading && !registeredBranchesError && registeredBranches.length === 0 && signupForm.region && (
+                        <p className="login-hint">No registered branches are available in this region yet. Contact the Regional administrator.</p>
+                      )}
                     </div>
                   ) : (
                     <label className="login-field">
-                      <span>Workspace name</span>
+                      <span>Regional invite code</span>
                       <div className="login-input-wrap">
-                        <Building2 size={16} aria-hidden="true" />
+                        <ShieldCheck size={16} aria-hidden="true" />
                         <input
-                          maxLength={100}
-                          value={signupForm.workspaceName}
-                          onChange={(event) => updateSignup("workspaceName", event.target.value)}
-                          placeholder="e.g. Ashanti Region Workspace"
+                          autoComplete="off"
+                          maxLength={128}
+                          value={signupForm.inviteCode}
+                          onChange={(event) => updateSignup("inviteCode", event.target.value)}
+                          placeholder="Enter code from project owner"
                           required
                         />
                       </div>
@@ -1023,8 +1067,8 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                   <p className="login-hint">
                     <ShieldCheck size={13} aria-hidden="true" />
                     {isBranchSignup
-                      ? "Branch access is limited to this branch and requires approval from a Regional or National Super Administrator."
-                      : "Regional workspace access is granted after approval from a National Super Administrator."}
+                      ? "Branch access is limited to the registered branch you select. Verify your email to activate access."
+                      : "Regional access requires a one-time invite from the Firebase project owner. Verify your email to activate access."}
                   </p>
                 </>
               ) : (
@@ -1082,7 +1126,7 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
                   </>
                 ) : (
                   <>
-                    {isSignup ? "Create my workspace" : "Sign in"}
+                    {isSignup ? "Create my account" : "Sign in"}
                     <ArrowRight size={16} aria-hidden="true" />
                   </>
                 )}
@@ -1100,13 +1144,13 @@ function LoginScreen({ onLogin, onSignup, onResetPassword, onClearError, error, 
             </form>
 
             <p className="login-switch">
-              {isSignup ? "Already have a workspace?" : "Leading a new region?"}{" "}
+              {isSignup ? "Already have an account?" : "Need to join a workspace?"}{" "}
               <button
                 type="button"
                 className="login-link"
                 onClick={() => switchMode(isSignup ? "login" : "signup")}
               >
-                {isSignup ? "Sign in instead" : "Create a workspace"}
+                {isSignup ? "Sign in instead" : "Sign up"}
               </button>
             </p>
 
@@ -2944,12 +2988,6 @@ function TeamManagement({
   profile,
   branches = [],
   members,
-  accessRequests = [],
-  accessRequestsLoading,
-  accessRequestsError,
-  accessRequestBusyUid,
-  accessRequestNotice,
-  onApproveAccessRequest,
   loading,
   currentUserId,
   onCreate,
@@ -2960,26 +2998,14 @@ function TeamManagement({
   error,
 }) {
   const callerAccessLevel = normalizeAccessLevel(profile);
-  const isNationalCaller = callerAccessLevel === "national";
-  const availableAccessLevels = isNationalCaller
-    ? ACCESS_LEVELS.filter((level) => level.value === "regional")
-    : ACCESS_LEVELS.filter((level) => level.value === "branch");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("church_admin");
-  const [accessLevel, setAccessLevel] = useState(isNationalCaller ? "regional" : "branch");
-  const [region, setRegion] = useState(isNationalCaller ? "" : profile?.region || "");
+  const accessLevel = "branch";
+  const region = profile?.region || "";
   const [branch, setBranch] = useState("");
   const [confirmSuperAdmin, setConfirmSuperAdmin] = useState(false);
   const [localError, setLocalError] = useState("");
-  const needsRegion = accessLevel !== "national";
-  const needsBranch = accessLevel === "branch";
-  const regionOptions = GHANA_REGIONS.map((item) => ({ value: item, label: item }));
-  const accessOptions = availableAccessLevels.map((level) => ({
-    value: level.value,
-    label: level.label,
-    description: level.detail,
-  }));
   const roleOptions = TEAM_ROLES.map((teamRole) => ({
     value: teamRole.value,
     label: teamRole.label,
@@ -2987,24 +3013,20 @@ function TeamManagement({
   }));
   const branchOptions = useMemo(
     () => branches
-      .filter((item) => !needsRegion || normalizeName(item.region) === normalizeName(region))
+      .filter((item) => normalizeName(item.region) === normalizeName(region))
       .map((item) => ({
         value: item.name,
         label: item.name,
         description: item.leader ? `Leader: ${item.leader}` : item.region || "Registered branch",
       }))
       .sort((left, right) => left.label.localeCompare(right.label)),
-    [branches, needsRegion, region],
+    [branches, region],
   );
 
   async function submit(event) {
     event.preventDefault();
     setLocalError("");
-    if (needsRegion && !region) {
-      setLocalError("Choose the region this account will manage.");
-      return;
-    }
-    if (needsBranch && branch.trim().length < 2) {
+    if (branch.trim().length < 2) {
       setLocalError("Choose a registered branch in the selected region.");
       return;
     }
@@ -3013,96 +3035,37 @@ function TeamManagement({
       email,
       role,
       accessLevel,
-      region: needsRegion ? region : "",
-      branch: needsBranch ? branch.trim() : "",
+      region,
+      branch: branch.trim(),
     });
     if (created) {
       setDisplayName("");
       setEmail("");
       setRole("church_admin");
-      setAccessLevel(isNationalCaller ? "regional" : "branch");
-      setRegion(isNationalCaller ? "" : profile?.region || "");
       setBranch("");
       setConfirmSuperAdmin(false);
       setLocalError("");
     }
   }
 
-  const scopeDescription = accessLevel === "national"
-    ? "across the national network"
-    : accessLevel === "regional"
-      ? `across ${region || "this region"}`
-      : `for ${branch || "this branch"}${region ? `, ${region}` : ""}`;
+  const scopeDescription = `for ${branch || "this branch"}, ${region || "this region"}`;
 
   return (
     <>
       <section className="welcome-row members-welcome">
         <div>
           <span className="eyebrow"><ShieldCheck size={13} /> ACCESS &amp; PERMISSIONS</span>
-          <h1>{isNationalCaller ? "Manage regional access" : "Manage branch access"}</h1>
-          <p>{isNationalCaller
-            ? "Approve Regional access and manage the administrators responsible for regional workspaces."
-            : `Approve Branch access and manage administrators for branches in ${profile?.region || "your region"}.`}</p>
+          <h1>Manage branch access</h1>
+          <p>Manage team accounts for registered branches in {profile?.region || "your region"}.</p>
         </div>
         <span className={`access-level-pill access-level-${callerAccessLevel}`}>
           <ShieldCheck size={14} /> {accessLevelMeta(profile).label}
         </span>
       </section>
-      <section className="panel team-list-panel">
-        <div className="panel-heading team-list-heading">
-          <div>
-            <h2>Access requests</h2>
-            <p>
-              {isNationalCaller
-                ? "Approve Regional access requests."
-                : `Review Branch access requests for ${profile?.region || "your region"}.`}
-            </p>
-          </div>
-          <span className="school-total">
-            {accessRequestsLoading ? "Loading…" : `${accessRequests.length} pending`}
-          </span>
-        </div>
-        {accessRequestsError && <p className="form-error team-feedback" role="alert">{accessRequestsError}</p>}
-        {accessRequestNotice && <p className="team-success" role="status">{accessRequestNotice}</p>}
-        {accessRequestsLoading ? (
-          <div className="table-state">Loading access requests…</div>
-        ) : accessRequests.length === 0 ? (
-          <EmptyState title="No access requests pending" detail="New sign-up requests that match your approval scope will appear here." />
-        ) : (
-          <div className="team-list">
-            {accessRequests.map((accessRequest) => (
-              <article className="team-member-row" key={accessRequest.id}>
-                <div className="team-member-avatar">{(accessRequest.displayName || accessRequest.email || "?")[0].toUpperCase()}</div>
-                <div className="team-member-details">
-                  <strong>{accessRequest.displayName || "Unnamed applicant"}</strong>
-                  <span>
-                    {accessRequest.email}
-                    {" · "}
-                    {accessRequest.accessLevel === "regional"
-                      ? `${accessRequest.region} Regional access`
-                      : `${accessRequest.branch} · ${accessRequest.region}`}
-                  </span>
-                </div>
-                <span className={`access-level-pill access-level-${accessRequest.accessLevel}`}>
-                  {accessLevelMeta(accessRequest).shortLabel}
-                </span>
-                <button
-                  type="button"
-                  className="button button-primary resend-button"
-                  disabled={Boolean(accessRequestBusyUid)}
-                  onClick={() => onApproveAccessRequest(accessRequest.id)}
-                >
-                  {accessRequestBusyUid === accessRequest.id ? "Approving…" : "Approve access"}
-                </button>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
       <section className="panel team-create-panel">
         <div className="panel-heading">
           <div>
-            <h2>{isNationalCaller ? "Add a Regional administrator" : "Add a Branch administrator"}</h2>
+            <h2>Add a Branch administrator</h2>
             <p>We will email them a secure link to set their password.</p>
           </div>
           <div className="team-heading-icon"><UserPlus size={18} /></div>
@@ -3142,71 +3105,31 @@ function TeamManagement({
             </Field>
           </div>
           <div className="form-grid three team-scope-grid">
-            <Field label="Access category" required>
-              <SelectMenu
-                value={accessLevel}
-                onChange={(value) => {
-                  setAccessLevel(value);
-                  setLocalError("");
-                }}
-                options={accessOptions}
-                ariaLabel="Access category"
-                placeholder="Choose access"
-                searchable={false}
-                disabled={availableAccessLevels.length === 1}
-              />
+            <Field label="Access category">
+              <input readOnly value="Branch access" aria-label="Access category" />
             </Field>
-            {needsRegion ? (
-              <Field label="Region" required>
+            <Field label="Region">
+              <input readOnly value={region} aria-label="Region" />
+            </Field>
+            <Field label="Branch" required>
+              {branchOptions.length ? (
                 <SelectMenu
-                  value={region}
-                  onChange={(value) => {
-                    setRegion(value);
-                    setBranch("");
-                    setLocalError("");
-                  }}
-                  options={regionOptions}
-                  ariaLabel="Region"
-                  placeholder="Select region"
+                  value={branch}
+                  onChange={setBranch}
+                  options={branchOptions}
+                  ariaLabel="Branch"
+                  placeholder="Select branch"
                   searchable
-                  searchPlaceholder="Search regions…"
-                  disabled={!isNationalCaller}
+                  searchPlaceholder="Search branches…"
                 />
-              </Field>
-            ) : (
-              <Field label="Scope">
-                <input readOnly value="All 9 regions and branches" aria-label="National scope" />
-              </Field>
-            )}
-            {needsBranch ? (
-              <Field label="Branch" required>
-                {branchOptions.length ? (
-                  <SelectMenu
-                    value={branch}
-                    onChange={setBranch}
-                    options={branchOptions}
-                    ariaLabel="Branch"
-                    placeholder="Select branch"
-                    searchable
-                    searchPlaceholder="Search branches…"
-                  />
-                ) : (
-                  <p className="form-hint">Register a branch before assigning Branch access.</p>
-                )}
-              </Field>
-            ) : needsRegion ? (
-              <Field label="Scope">
-                <input
-                  readOnly
-                  value={accessLevel === "regional" ? "All branches in this region" : "National network"}
-                  aria-label="Access scope"
-                />
-              </Field>
-            ) : null}
+              ) : (
+                <p className="form-hint">Register a branch before assigning Branch access.</p>
+              )}
+            </Field>
           </div>
           <p className="role-help">
             {TEAM_ROLES.find((teamRole) => teamRole.value === role)?.detail}
-            {branchOptions.length === 0 && needsBranch
+            {branchOptions.length === 0
               ? " No branches are registered for this region yet—add one from Manage branches first."
               : ""}
           </p>
@@ -3227,7 +3150,7 @@ function TeamManagement({
           <div className="team-form-actions">
             <button
               className="button button-primary"
-              disabled={busy || (needsBranch && branchOptions.length === 0) || (role === "super_admin" && !confirmSuperAdmin)}
+              disabled={busy || branchOptions.length === 0 || (role === "super_admin" && !confirmSuperAdmin)}
             >
               <UserPlus size={15} /> {busy ? "Creating account…" : "Create account & send invite"}
             </button>
@@ -3239,16 +3162,14 @@ function TeamManagement({
         <div className="panel-heading team-list-heading">
           <div>
             <h2>Church team</h2>
-            <p>{isNationalCaller
-              ? "Regional administrators responsible for church workspaces"
-              : `Branch administrators and team members in ${profile?.region || "your region"}`}</p>
+            <p>Branch administrators and team members in {profile?.region || "your region"}.</p>
           </div>
           <span className="school-total">{members.length} {members.length === 1 ? "account" : "accounts"}</span>
         </div>
         {loading ? (
           <div className="table-state">Loading team accounts…</div>
         ) : members.length === 0 ? (
-          <EmptyState title="No team profiles found" detail="Add a team member above or ask a National Administrator to check access." />
+          <EmptyState title="No team profiles found" detail="Add a team member to a registered branch." />
         ) : (
           <div className="team-list">
             {[...members]
@@ -3256,11 +3177,9 @@ function TeamManagement({
               .map((member) => {
                 const memberAccessLevel = normalizeAccessLevel(member);
                 const memberAccessMeta = accessLevelMeta(member);
-                const scope = memberAccessLevel === "national"
-                  ? "All regions"
-                  : memberAccessLevel === "regional"
-                    ? member.region || "Region not set"
-                    : [member.branch, member.region].filter(Boolean).join(", ") || "Branch not set";
+                const scope = memberAccessLevel === "regional"
+                  ? member.region || "Region not set"
+                  : [member.branch, member.region].filter(Boolean).join(", ") || "Branch not set";
                 return (
                   <article className="team-member-row" key={member.id}>
                     <div className="team-member-avatar">{(member.displayName || member.email || "?")[0].toUpperCase()}</div>
@@ -3328,12 +3247,6 @@ export default function App() {
   const [teamBusyUid, setTeamBusyUid] = useState("");
   const [teamError, setTeamError] = useState("");
   const [teamNotice, setTeamNotice] = useState("");
-  const [accessRequests, setAccessRequests] = useState([]);
-  const [accessRequestsLoading, setAccessRequestsLoading] = useState(false);
-  const [accessRequestsError, setAccessRequestsError] = useState("");
-  const [accessRequestBusyUid, setAccessRequestBusyUid] = useState("");
-  const [accessRequestNotice, setAccessRequestNotice] = useState("");
-  const [ownAccessRequest, setOwnAccessRequest] = useState(null);
   const [updatingMemberId, setUpdatingMemberId] = useState("");
   const [memberNotice, setMemberNotice] = useState("");
   const [selectedMemberId, setSelectedMemberId] = useState("");
@@ -3348,13 +3261,10 @@ export default function App() {
   const [branches, setBranches] = useState([]);
   const [branchesLoading, setBranchesLoading] = useState(false);
   const [branchesError, setBranchesError] = useState("");
-  const [workspaces, setWorkspaces] = useState([]);
-  const [workspacesError, setWorkspacesError] = useState("");
-  const accessLevel = profile ? normalizeAccessLevel(profile) : "regional";
-  const isNationalAccess = accessLevel === "national";
+  const accessLevel = profile ? normalizeAccessLevel(profile) : "";
   const isRegionalAccess = accessLevel === "regional";
   const isBranchAccess = accessLevel === "branch";
-  const canManageUsers = profile?.role === "super_admin" && !isBranchAccess;
+  const canManageUsers = profile?.role === "super_admin" && isRegionalAccess;
   const accessMeta = profile ? accessLevelMeta(profile) : ACCESS_LEVELS[1];
 
   useEffect(() => onAuthStateChanged(auth, (nextUser) => {
@@ -3364,8 +3274,6 @@ export default function App() {
     setSelectedMemberId("");
     setRegionalBranchWorkspace("");
     setAuthLoading(false);
-    setAuthError("");
-    setAuthNotice("");
   }), []);
 
   useEffect(() => {
@@ -3423,20 +3331,6 @@ export default function App() {
   }, [user, db]);
 
   useEffect(() => {
-    if (!user || !db || profile) {
-      setOwnAccessRequest(null);
-      return undefined;
-    }
-    return onSnapshot(
-      doc(db, "access_requests", user.uid),
-      (snapshot) => setOwnAccessRequest(snapshot.exists()
-        ? { id: snapshot.id, ...snapshot.data() }
-        : null),
-      (error) => setDataError(`Could not load your access request: ${error.message}`),
-    );
-  }, [user, db, profile]);
-
-  useEffect(() => {
     if (!user || !db || !profile) {
       setChurchSettings(DEFAULT_CHURCH_SETTINGS);
       setSettingsError("");
@@ -3491,8 +3385,8 @@ export default function App() {
     setBranchesLoading(true);
     setBranchesError("");
     const branchQuery = isBranchAccess
-      ? accessCollection(db, "branches", profile, { branchField: "name" })
-      : accessCollection(db, "branches", profile);
+      ? accessCollection(db, "branches", profile, { branchField: "name", regionField: "region" })
+      : accessCollection(db, "branches", profile, { regionField: "region" });
     return onSnapshot(
       branchQuery,
       (snapshot) => {
@@ -3509,25 +3403,6 @@ export default function App() {
       },
     );
   }, [user, profile, db, isBranchAccess]);
-
-  useEffect(() => {
-    if (!user || !profile || !db || !isNationalAccess) {
-      setWorkspaces([]);
-      setWorkspacesError("");
-      return undefined;
-    }
-    setWorkspacesError("");
-    return onSnapshot(
-      collection(db, "workspaces"),
-      (snapshot) => {
-        setWorkspaces(snapshot.docs.map((document) => ({
-          id: document.id,
-          ...document.data(),
-        })));
-      },
-      (error) => setWorkspacesError(`Could not load regional workspaces: ${error.message}`),
-    );
-  }, [user, profile, db, isNationalAccess]);
 
   useEffect(() => {
     if (!user || !profile || !db) {
@@ -3593,10 +3468,9 @@ export default function App() {
   }, [user, profile, db, isBranchAccess, isRegionalAccess]);
 
   const workspaceId = profile?.workspaceId || "";
-  const showAccessRequests = ["Dashboard", "Manage users"].includes(activePage);
 
   useEffect(() => {
-    if (!user || profile?.role !== "super_admin" || isBranchAccess || !db || activePage !== "Manage users") {
+    if (!user || !canManageUsers || !db || activePage !== "Manage users") {
       setTeamMembers([]);
       return undefined;
     }
@@ -3605,13 +3479,12 @@ export default function App() {
     return onSnapshot(
       accessCollection(db, "users", profile),
       (snapshot) => {
-        const directReportLevel = isNationalAccess ? "regional" : "branch";
         setTeamMembers(snapshot.docs
           .map((document) => ({
             id: document.id,
             ...document.data(),
           }))
-          .filter((member) => normalizeAccessLevel(member) === directReportLevel));
+          .filter((member) => normalizeAccessLevel(member) === "branch"));
         setTeamLoading(false);
       },
       (error) => {
@@ -3619,43 +3492,7 @@ export default function App() {
         setTeamLoading(false);
       },
     );
-  }, [user, profile, db, activePage, isBranchAccess, isNationalAccess]);
-
-  useEffect(() => {
-    if (!user || !canManageUsers || !db || !showAccessRequests) {
-      setAccessRequests([]);
-      setAccessRequestsLoading(false);
-      setAccessRequestsError("");
-      return undefined;
-    }
-    setAccessRequestsLoading(true);
-    setAccessRequestsError("");
-    const requests = collection(db, "access_requests");
-    const requestsQuery = isNationalAccess
-      ? query(
-        requests,
-        where("accessLevel", "==", "regional"),
-        where("status", "==", "PENDING"),
-      )
-      : query(
-        requests,
-        where("accessLevel", "==", "branch"),
-        where("region", "==", profile.region || ""),
-      );
-    return onSnapshot(
-      requestsQuery,
-      (snapshot) => {
-        setAccessRequests(snapshot.docs
-          .map((document) => ({ id: document.id, ...document.data() }))
-          .filter((accessRequest) => accessRequest.status === "PENDING"));
-        setAccessRequestsLoading(false);
-      },
-      (error) => {
-        setAccessRequestsError(`Could not load access requests: ${error.message}`);
-        setAccessRequestsLoading(false);
-      },
-    );
-  }, [user, profile, db, activePage, canManageUsers, isNationalAccess, showAccessRequests]);
+  }, [user, profile, db, activePage, canManageUsers]);
 
   const canEdit = isBranchAccess && WRITABLE_ROLES.has(profile?.role);
   const canDeleteMembers = isBranchAccess && profile?.role === "super_admin";
@@ -3681,7 +3518,7 @@ export default function App() {
     );
   }, [db, selectedMemberId, canEdit]);
   useEffect(() => {
-    if (!db || !selectedMemberId || isBranchAccess || isRegionalAccess || !FINANCE_ROLES.has(profile?.role)) {
+    if (!db || !selectedMemberId || isBranchAccess || !FINANCE_ROLES.has(profile?.role)) {
       setMemberFinancialTarget(null);
       setMemberFinancialTargetLoading(false);
       return undefined;
@@ -3699,7 +3536,7 @@ export default function App() {
         setMemberFinancialTargetLoading(false);
       },
     );
-  }, [db, selectedMemberId, profile?.role, isBranchAccess, isRegionalAccess]);
+  }, [db, selectedMemberId, profile?.role, isBranchAccess]);
   const canManageChurchRecords = [
     "super_admin",
     "church_admin",
@@ -3707,9 +3544,9 @@ export default function App() {
     "data_entry_officer",
   ].includes(profile?.role);
   const canManageAttendance = isBranchAccess && canManageChurchRecords;
-  const canManageFinances = FINANCE_ROLES.has(profile?.role) && !isBranchAccess;
+  const canManageFinances = FINANCE_ROLES.has(profile?.role) && isRegionalAccess;
   const canViewFinancialRecords = FINANCE_ROLES.has(profile?.role);
-  const canManageMemberFinancialTargets = canManageFinances && !isRegionalAccess;
+  const canManageMemberFinancialTargets = canManageFinances;
   useEffect(() => {
     if (!profile) return;
     if (isBranchAccess && ![
@@ -3973,14 +3810,39 @@ export default function App() {
     setAuthBusy(true);
     setAuthError("");
     setAuthNotice("");
+    let userPendingActivation = null;
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      userPendingActivation = credential.user;
+      const { db: firestore } = await import("./firestore.js");
+      const profile = await getDoc(doc(firestore, "users", credential.user.uid));
+      if (!profile.exists()) {
+        await credential.user.reload();
+        if (!credential.user.emailVerified) {
+          await signOut(auth);
+          userPendingActivation = null;
+          setAuthError("Verify your email using the link sent during signup, then sign in again.");
+          return;
+        }
+        const { activatePendingSignup } = await import("./team.js");
+        await activatePendingSignup();
+      }
+      userPendingActivation = null;
     } catch (error) {
       const message = error.code === "auth/invalid-credential"
         ? "That email and password combination was not recognised."
         : error.code === "auth/too-many-requests"
           ? "Too many attempts. Wait a moment and try again."
-          : error.message;
+          : error.code === "functions/failed-precondition"
+            ? error.message
+            : error.message || "Could not sign in. Please try again.";
+      if (userPendingActivation && auth.currentUser?.uid === userPendingActivation.uid) {
+        try {
+          await signOut(auth);
+        } catch (signOutError) {
+          console.error("[signup] Could not sign out an inactive signup account.", signOutError);
+        }
+      }
       setAuthError(message);
     } finally {
       setAuthBusy(false);
@@ -4011,7 +3873,7 @@ export default function App() {
     }
   }
 
-  async function handleSignup({ accessLevel, region, branch, workspaceName, displayName, email, password }) {
+  async function handleSignup({ accessLevel, region, branch, inviteCode, displayName, email, password }) {
     setAuthBusy(true);
     setAuthError("");
     setAuthNotice("");
@@ -4029,19 +3891,18 @@ export default function App() {
       createdUser = credential.user;
       await updateProfile(createdUser, { displayName: displayName.trim() });
 
-      const { db: firestore } = await import("./firestore.js");
-      const uid = createdUser.uid;
-      const now = serverTimestamp();
-      await setDoc(doc(firestore, "access_requests", uid), {
-        displayName: displayName.trim(),
-        email: normalizedEmail,
+      const { beginAccountSignup } = await import("./team.js");
+      await beginAccountSignup({
         accessLevel: normalizedAccess,
         region: cleanedRegion,
         branch: cleanedBranch,
-        workspaceName: normalizedAccess === "regional" ? workspaceName.trim() : "",
-        status: "PENDING",
-        createdAt: now,
+        inviteCode: normalizedAccess === "regional" ? inviteCode.trim() : "",
+        displayName: displayName.trim(),
       });
+      await sendEmailVerification(createdUser);
+      await signOut(auth);
+      createdUser = null;
+      setAuthNotice("Verification email sent. Verify your address, then sign in to activate your account.");
     } catch (error) {
       if (createdUser) {
         try {
@@ -4061,7 +3922,9 @@ export default function App() {
               ? "Email sign-up is not enabled for this Firebase project. Enable Email/Password in Firebase Authentication."
               : error.code === "auth/network-request-failed"
                 ? "Unable to reach Firebase. Check your connection and try again."
-                : error.message || "Could not create your workspace. Please try again.";
+                : error.code === "functions/failed-precondition"
+                  ? error.message
+                  : error.message || "Could not start account setup. Please try again.";
       setAuthError(message);
     } finally {
       setAuthBusy(false);
@@ -4117,7 +3980,7 @@ export default function App() {
 
   async function handleSaveMember(form, member = null) {
     if (!canEdit) {
-      setFormError("Only Branch access can add or edit member records. Regional access manages branches; National access manages Regional access.");
+      setFormError("Only Branch access can add or edit member records. Regional access manages branches.");
       return;
     }
     const age = getAge(form.dateOfBirth);
@@ -4158,10 +4021,7 @@ export default function App() {
       setFormError("Choose or enter the church branch for this member.");
       return;
     }
-    const branchRecord = branches.find((item) => normalizeName(item.name) === normalizeName(resolvedBranch));
-    const memberWorkspaceId = isNationalAccess
-      ? branchRecord?.workspaceId || member?.workspaceId || workspaceId || ""
-      : workspaceId;
+    const memberWorkspaceId = workspaceId;
     const duplicate = members.find((record) =>
       record.id !== member?.id &&
       record.firstName?.trim().toLocaleLowerCase() === form.firstName.trim().toLocaleLowerCase() &&
@@ -4457,7 +4317,7 @@ export default function App() {
       const message = error.code === "functions/already-exists"
         ? "An account with this email address already exists."
         : error.code === "functions/permission-denied"
-          ? "Your access level cannot create this account. National administrators can create Regional accounts; Regional administrators can create Branch accounts in their region."
+          ? "Only Regional Super Administrators can create Branch accounts in their region."
           : genericInternalError
             ? "The team-account service failed. Confirm createTeamUser is deployed in us-central1 and check its Cloud Function logs."
             : error.message;
@@ -4465,21 +4325,6 @@ export default function App() {
       return false;
     } finally {
       setTeamBusy(false);
-    }
-  }
-
-  async function handleApproveAccessRequest(requestId) {
-    setAccessRequestBusyUid(requestId);
-    setAccessRequestsError("");
-    setAccessRequestNotice("");
-    try {
-      const { approveAccessRequest } = await import("./team.js");
-      await approveAccessRequest(requestId);
-      setAccessRequestNotice("Access request approved. The new administrator can now sign in.");
-    } catch (error) {
-      setAccessRequestsError(`Could not approve this access request: ${error.message}`);
-    } finally {
-      setAccessRequestBusyUid("");
     }
   }
 
@@ -4531,18 +4376,17 @@ export default function App() {
   if (dbLoading || (authBusy && !profile) || (user && !profile && !profileLoaded)) {
     return <main className="loading-screen"><div className="loading-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div><span>Preparing your workspace…</span></main>;
   }
-  if (!profile) {
+  if (!profile || (!isRegionalAccess && !isBranchAccess)) {
+    const legacyNationalProfile = profile?.accessLevel === "national";
     return (
       <main className="access-page">
         <div className="access-card">
           <div className="brand-mark"><img className="brand-logo-img" src="/Logo.png" alt="" /></div>
-          <h1>{ownAccessRequest?.status === "PENDING" ? "Approval request submitted" : "Account access pending"}</h1>
+          <h1>{legacyNationalProfile ? "National access is no longer available" : "Account setup is not active"}</h1>
           <p>
-            {ownAccessRequest?.status === "PENDING"
-              ? ownAccessRequest.accessLevel === "regional"
-                ? `Your Regional access request for ${ownAccessRequest.region} is waiting for approval from a National Super Administrator.`
-              : `Your Branch access request for ${ownAccessRequest.branch}, ${ownAccessRequest.region} is waiting for approval from a Regional Super Administrator for your region.`
-              : "You are signed in, but an administrator has not assigned your system role yet. For the protection of member information, access is limited until your account is approved."}
+            {legacyNationalProfile
+              ? "This platform now supports Regional and Branch accounts only. Ask the Firebase project owner for a Regional invite if you need Regional access."
+              : "Verify your email and sign in again to complete account setup. If setup still cannot be activated, contact the project owner or Regional administrator."}
           </p>
           {dataError && <p className="form-error" role="alert">{dataError}</p>}
           <button className="button button-primary" onClick={handleSignOut}>Sign out</button>
@@ -4551,16 +4395,12 @@ export default function App() {
     );
   }
 
-  const workspaceName = isNationalAccess
-    ? "KAMOG National Office"
-    : isBranchAccess
-      ? profile.branch || "My branch"
-      : profile.workspaceName || (profile.region ? `${profile.region} Region` : "KAMOG Church");
-  const workspaceLabel = isNationalAccess
-    ? "National oversight · All regions"
-    : isBranchAccess
-      ? `${profile.region || "Region"} · Branch workspace`
-      : profile.region ? `${profile.region} · Manage branches` : "Regional workspace";
+  const workspaceName = isBranchAccess
+    ? profile.branch || "My branch"
+    : profile.workspaceName || (profile.region ? `${profile.region} Region` : "Regional workspace");
+  const workspaceLabel = isBranchAccess
+    ? `${profile.region || "Region"} · Branch workspace`
+    : profile.region ? `${profile.region} · Manage branches` : "Regional workspace";
 
   return (
     <div className="app-shell">
@@ -4595,7 +4435,7 @@ export default function App() {
                 <Users size={18} /><span>Membership</span><span className="nav-count">{members.length}</span>
               </button>
               <button className={activePage === "Regions & branches" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Regions & branches"); setSidebarOpen(false); }}>
-                <Building2 size={18} /><span>{isNationalAccess ? "Regional overview" : "My branch"}</span>
+                <Building2 size={18} /><span>My branch</span>
               </button>
             </>
           )}
@@ -4624,16 +4464,15 @@ export default function App() {
           <button className={activePage === "Settings" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Settings"); setSidebarOpen(false); }}>
             <Settings size={18} /><span>Settings</span>
           </button>
-          {!isBranchAccess && <span className="nav-heading nav-heading-spaced">{isNationalAccess ? "REGIONAL ADMINISTRATION" : "BRANCH ADMINISTRATION"}</span>}
+          {!isBranchAccess && <span className="nav-heading nav-heading-spaced">BRANCH ADMINISTRATION</span>}
           {canManageUsers && (
             <button className={activePage === "Manage users" ? "nav-item active" : "nav-item"} onClick={() => { setActivePage("Manage users"); setSidebarOpen(false); }}>
-              <UserPlus size={18} /><span>{isNationalAccess ? "Regional access" : "Branch access"}</span>
-              {isRegionalAccess && <span className="nav-count">{accessRequestsLoading ? "…" : accessRequests.length}</span>}
+              <UserPlus size={18} /><span>Branch access</span>
             </button>
           )}
         </nav>
         <div className="sidebar-bottom">
-          <div className="help-card"><div className="help-card-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>{isBranchAccess ? "Ask your regional administrator" : "Ask your national administrator"}</span></div></div>
+          <div className="help-card"><div className="help-card-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><span>{isBranchAccess ? "Ask your regional administrator" : "Ask the project owner"}</span></div></div>
           <div className="user-card">
             <div className="user-avatar">{(profile.displayName || user.email || "U")[0].toUpperCase()}</div>
             <div className="user-detail"><strong>{profile.displayName || user.email}</strong><span>{accessMeta.shortLabel} · {ROLE_LABELS[profile.role] || "Team member"}</span></div>
@@ -4665,8 +4504,6 @@ export default function App() {
               members={membersWithActivityStatus}
               membersLoading={membersLoading}
               settings={churchSettings}
-              workspaces={workspaces}
-              workspacesError={workspacesError}
               branches={branches}
               branchesLoading={branchesLoading}
               regionalBranchWorkspace={regionalBranchWorkspace}
@@ -4680,9 +4517,8 @@ export default function App() {
               workspaceId={workspaceId}
               branches={branches}
               members={membersWithActivityStatus}
-              workspaces={workspaces}
               loading={branchesLoading || membersLoading}
-              error={branchesError || workspacesError}
+              error={branchesError}
               onOpenBranchMembers={handleOpenBranchMembers}
             />
           ) : activePage === "Manage users" && canManageUsers ? (
@@ -4690,12 +4526,6 @@ export default function App() {
               profile={profile}
               branches={branches}
               members={teamMembers}
-              accessRequests={accessRequests}
-              accessRequestsLoading={accessRequestsLoading}
-              accessRequestsError={accessRequestsError}
-              accessRequestBusyUid={accessRequestBusyUid}
-              accessRequestNotice={accessRequestNotice}
-              onApproveAccessRequest={handleApproveAccessRequest}
               loading={teamLoading}
               currentUserId={user.uid}
               onCreate={handleCreateTeamMember}
@@ -4750,19 +4580,14 @@ export default function App() {
             <>
               <section className="welcome-row">
                 <div>
-                  <span className="eyebrow"><Sparkles size={13} /> {isNationalAccess ? "NATIONAL OVERSIGHT" : isBranchAccess ? "BRANCH COMMUNITY" : "REGIONAL OFFICE"}</span>
+                  <span className="eyebrow"><Sparkles size={13} /> {isBranchAccess ? "BRANCH COMMUNITY" : "REGIONAL OFFICE"}</span>
                   <h1>Good day{profile.displayName ? `, ${profile.displayName.split(" ")[0]}` : ""} <span className="wave">✦</span></h1>
-                  <p>{isNationalAccess
-                    ? "Oversee Regional access and monitor ministry activity across all regions."
-                    : isBranchAccess
-                      ? `Manage members and ministry activity in ${profile.branch || "your branch"}.`
-                      : `Manage branches and support their ministry activity across ${profile.region || "your region"}.`}</p>
+                  <p>{isBranchAccess
+                    ? `Manage members and ministry activity in ${profile.branch || "your branch"}.`
+                    : `Manage branches and support their ministry activity across ${profile.region || "your region"}.`}</p>
                 </div>
                 {canEdit && <button className="button button-primary" onClick={handleOpenNewMemberForm}><Plus size={17} /> Add a member</button>}
               </section>
-              {isRegionalAccess && canManageUsers && accessRequestsError && (
-                  <div className="notice-error" role="alert">{accessRequestsError}</div>
-              )}
               <section className="quick-actions-section" aria-label="Dashboard quick actions">
                 <div className="quick-actions-heading">
                   <div><h2>Quick actions</h2><p>Pick up where your ministry needs you.</p></div>
@@ -4795,13 +4620,6 @@ export default function App() {
                         <span><strong>Schedule branch visit</strong><small>Alert a Branch workspace in-app</small></span>
                         <ArrowUpRight size={15} className="quick-action-arrow" />
                       </button>
-                      {canManageUsers && (
-                        <button className="quick-action-card quick-action-card-red" onClick={() => setActivePage("Manage users")}>
-                          <span className="quick-action-icon quick-action-red"><UserPlus size={18} /></span>
-                          <span><strong>Branch access requests</strong><small>{accessRequestsLoading ? "Checking requests…" : `${accessRequests.length} pending approval${accessRequests.length === 1 ? "" : "s"}`}</small></span>
-                          <ArrowUpRight size={15} className="quick-action-arrow" />
-                        </button>
-                      )}
                       <button
                         className="quick-action-card quick-action-card-amber"
                         onClick={() => setActivePage("Finance")}
@@ -4822,22 +4640,14 @@ export default function App() {
                     <>
                   <button
                     className="quick-action-card quick-action-card-blue"
-                    onClick={isNationalAccess
-                      ? () => setActivePage("Manage users")
-                      : isRegionalAccess
-                        ? () => setActivePage("Regions & branches")
-                        : handleOpenNewMemberForm}
-                    disabled={isNationalAccess ? !canManageUsers : isRegionalAccess ? !canManageChurchRecords : !canEdit}
-                    title={isNationalAccess && !canManageUsers
-                      ? "Regional access management is limited to National Super Administrators"
-                      : isBranchAccess && !canEdit
-                        ? "Your role cannot add members"
-                        : undefined}
+                    onClick={isRegionalAccess ? () => setActivePage("Regions & branches") : handleOpenNewMemberForm}
+                    disabled={isRegionalAccess ? !canManageChurchRecords : !canEdit}
+                    title={isBranchAccess && !canEdit ? "Your role cannot add members" : undefined}
                   >
-                    <span className="quick-action-icon quick-action-blue">{isBranchAccess ? <Plus size={18} /> : isNationalAccess ? <UserPlus size={18} /> : <Building2 size={18} />}</span>
+                    <span className="quick-action-icon quick-action-blue">{isBranchAccess ? <Plus size={18} /> : <Building2 size={18} />}</span>
                     <span>
-                      <strong>{isNationalAccess ? "Manage regional access" : isRegionalAccess ? "Manage branches" : "Add member"}</strong>
-                      <small>{isNationalAccess ? "Approve and support Regional teams" : isRegionalAccess ? `Add branches in ${profile.region || "your region"}` : "Register someone new"}</small>
+                      <strong>{isRegionalAccess ? "Manage branches" : "Add member"}</strong>
+                      <small>{isRegionalAccess ? `Add branches in ${profile.region || "your region"}` : "Register someone new"}</small>
                     </span>
                     <ArrowUpRight size={15} className="quick-action-arrow" />
                   </button>
@@ -4880,8 +4690,8 @@ export default function App() {
                   >
                     <span className="quick-action-icon quick-action-yellow"><Building2 size={18} /></span>
                     <span>
-                      <strong>{isNationalAccess ? "Regional overview" : isBranchAccess ? "My branch" : "Manage branches"}</strong>
-                      <small>{isNationalAccess ? "Monitor activity across regions" : isBranchAccess ? "Open your branch workspace" : "Organize branches in your region"}</small>
+                      <strong>{isBranchAccess ? "My branch" : "Manage branches"}</strong>
+                      <small>{isBranchAccess ? "Open your branch workspace" : "Organize branches in your region"}</small>
                     </span>
                     <ArrowUpRight size={15} className="quick-action-arrow" />
                   </button>
@@ -4986,7 +4796,7 @@ export default function App() {
             <>
               <section className="welcome-row members-welcome">
                 <div>
-                  <span className="eyebrow">{isNationalAccess ? "NATIONAL MEMBERSHIP OVERSIGHT" : isRegionalAccess ? "BRANCH MEMBERSHIP WORKSPACE" : "YOUR CHURCH COMMUNITY"}</span>
+                  <span className="eyebrow">{isRegionalAccess ? "BRANCH MEMBERSHIP WORKSPACE" : "YOUR CHURCH COMMUNITY"}</span>
                   <h1>{isRegionalAccess
                     ? regionalBranchWorkspace
                       ? `${regionalBranchWorkspace} members`
@@ -4996,9 +4806,7 @@ export default function App() {
                     ? regionalBranchWorkspace
                       ? "Read-only branch membership view. Branch administrators manage member records."
                       : "Regional access manages branches. Open a branch workspace to view its members."
-                    : isNationalAccess
-                      ? "Read-only network register. Branch administrators manage member records."
-                      : "Manage church members, age groups, and church affiliations."}</p>
+                    : "Manage church members, age groups, and church affiliations."}</p>
                 </div>
                 {canEdit && <button className="button button-primary" onClick={handleOpenNewMemberForm}><Plus size={17} /> Add a member</button>}
                 {isRegionalAccess && (

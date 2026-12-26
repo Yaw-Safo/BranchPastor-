@@ -20,7 +20,6 @@ import { DEFAULT_CHURCH_SETTINGS } from "./churchSettings.js";
 import {
   accessCollection,
   isBranchProfile,
-  isNationalProfile,
   isRegionalProfile,
   withWorkspace,
 } from "./workspace.js";
@@ -222,7 +221,6 @@ export default function ChurchManagement({
   const canManageFinances = FINANCE_ROLES.has(profile?.role);
   const branchScoped = isBranchProfile(profile);
   const regionalFinance = isRegionalProfile(profile);
-  const nationalAccess = isNationalProfile(profile);
   const canManageAttendance = branchScoped && WRITE_ROLES.has(profile?.role);
   const canManageRegionalBranchAttendance = regionalFinance && WRITE_ROLES.has(profile?.role);
   const initialTab = section === "Finance"
@@ -274,14 +272,14 @@ export default function ChurchManagement({
     };
 
     addCollectionListener("attendance_events", setAttendanceEvents);
-    if (regionalFinance || nationalAccess) {
+    if (regionalFinance) {
       addCollectionListener("regional_branch_events", setRegionalBranchEvents);
     }
     if (canManageFinances) {
       addCollectionListener("financial_transactions", setFinancialRecords);
     }
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
-  }, [db, user, profile, canManageFinances, workspaceId, branchScoped, regionalFinance, nationalAccess]);
+  }, [db, user, profile, canManageFinances, workspaceId, branchScoped, regionalFinance]);
 
   const memberById = useMemo(
     () => new Map(members.map((member) => [member.id, member])),
@@ -642,7 +640,7 @@ export default function ChurchManagement({
       {recordsError && <div className="notice-error" role="alert">{recordsError}</div>}
       {activeTab === "Attendance" && (
         <>
-        {(regionalFinance || nationalAccess) && (
+        {regionalFinance && (
           <section className="regional-branch-attendance">
             <section className="panel management-form-panel">
               <ManagementHeading
@@ -703,9 +701,7 @@ export default function ChurchManagement({
                     </button>
                   </div>
                 </form>
-              ) : <SectionEmpty>{nationalAccess
-                ? "National access can review Regional branch participation but cannot record events here."
-                : "Your Regional role can review branch participation but cannot record events."}</SectionEmpty>}
+              ) : <SectionEmpty>Your Regional role can review branch participation but cannot record events.</SectionEmpty>}
             </section>
             <section className="panel management-history-panel">
               <ManagementHeading

@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { collection, doc, serverTimestamp, setDoc, writeBatch, deleteDoc } from "firebase/firestore";
 import { Building2, CheckCircle2, MapPin, Plus, ShieldCheck, Trash2, Users } from "lucide-react";
-import SelectMenu from "./SelectMenu.jsx";
 import {
-  GHANA_REGIONS,
   accessLevelMeta,
   branchMatchesProfile,
   normalizeAccessLevel,
@@ -27,14 +25,12 @@ export default function BranchesPage({
   workspaceId,
   branches = [],
   members = [],
-  workspaces = [],
   loading = false,
   error = "",
   onOpenBranchMembers,
 }) {
   const accessLevel = normalizeAccessLevel(profile);
   const levelMeta = accessLevelMeta(profile);
-  const isNational = accessLevel === "national";
   const isRegional = accessLevel === "regional";
   const isBranch = accessLevel === "branch";
   const canManage = isRegional && [
@@ -43,9 +39,8 @@ export default function BranchesPage({
     "education_coordinator",
     "data_entry_officer",
   ].includes(profile?.role);
-  const defaultRegion = profile?.region || GHANA_REGIONS[0];
-  const [selectedRegion, setSelectedRegion] = useState(defaultRegion);
-  const [form, setForm] = useState({ region: defaultRegion, name: "", leader: "" });
+  const defaultRegion = profile?.region || "";
+  const [form, setForm] = useState({ name: "", leader: "" });
   const [bulkText, setBulkText] = useState("");
   const [saving, setSaving] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
@@ -53,22 +48,9 @@ export default function BranchesPage({
   const [notice, setNotice] = useState("");
   const [formError, setFormError] = useState("");
 
-  useEffect(() => {
-    if (isNational) return;
-    if (profile?.region) {
-      setSelectedRegion(profile.region);
-      setForm((current) => ({ ...current, region: profile.region }));
-    }
-  }, [isNational, profile?.region]);
-
   const visibleBranches = useMemo(
     () => branches.filter((branch) => branchMatchesProfile(branch, profile)),
     [branches, profile],
-  );
-
-  const workspaceRegionById = useMemo(
-    () => Object.fromEntries(workspaces.map((workspace) => [workspace.id, workspace.region || ""])),
-    [workspaces],
   );
 
   const memberCountByBranch = useMemo(() => {
@@ -90,24 +72,7 @@ export default function BranchesPage({
       ?? 0;
   }
 
-  const regionSummaries = useMemo(() => GHANA_REGIONS.map((region) => {
-    const regionBranches = visibleBranches.filter(
-      (branch) => normalizeName(branch.region) === normalizeName(region),
-    );
-    const regionMembers = members.filter((member) => {
-      if (isRegional) return true;
-      if (isBranch) return true;
-      return normalizeName(workspaceRegionById[member.workspaceId]) === normalizeName(region);
-    });
-    return {
-      region,
-      branches: regionBranches,
-      branchCount: regionBranches.length,
-      memberCount: isRegional || isBranch ? members.length : regionMembers.length,
-    };
-  }), [visibleBranches, members, isRegional, isBranch, workspaceRegionById]);
-
-  const activeRegion = isNational ? selectedRegion : defaultRegion;
+  const activeRegion = defaultRegion;
   const activeBranches = useMemo(
     () => visibleBranches
       .filter((branch) => normalizeName(branch.region) === normalizeName(activeRegion))
@@ -122,51 +87,27 @@ export default function BranchesPage({
     for (const member of members) {
       const name = (member.branch || "").trim();
       if (!name || registered.has(normalizeName(name))) continue;
-      if (isNational) {
-        const memberRegion = workspaceRegionById[member.workspaceId];
-        if (normalizeName(memberRegion) !== normalizeName(activeRegion)) continue;
-      }
       names.add(name);
     }
     return [...names].sort((left, right) => left.localeCompare(right));
-  }, [isBranch, isNational, activeBranches, members, workspaceRegionById, activeRegion]);
+  }, [isBranch, activeBranches, members]);
 
-  async function resolveWorkspaceId(region) {
-    if (!isNational) return workspaceId || "";
-    const existing = workspaces.find(
-      (workspace) => normalizeName(workspace.region) === normalizeName(region),
-    );
-    if (existing) return existing.id;
-    const workspaceRef = doc(collection(db, "workspaces"));
-    await setDoc(workspaceRef, {
-      id: workspaceRef.id,
-      name: `${region} Region Workspace`,
-      region,
-      accessLevel: "regional",
-      ownerUid: user.uid,
-      createdBy: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return workspaceRef.id;
-  }
-
-  async function createBranchRecord({ name, leader = "" }, region) {
-    const targetRegion = isRegional ? defaultRegion : region;
+  async function createBranchRecord({ name, leader = "" }) {
+    const targetRegion = defaultRegion;
     if (!name.trim() || name.trim().length < 2) {
       throw new Error("Enter a branch name with at least 2 characters.");
     }
     if (!targetRegion) {
       throw new Error("Choose the region this branch belongs to.");
     }
-    const targetWorkspaceId = await resolveWorkspaceId(targetRegion);
+    if (!workspaceId) throw new Error("Your Regional account is not linked to a workspace.");
     const branchRef = doc(collection(db, "branches"));
     await setDoc(branchRef, {
       id: branchRef.id,
       name: name.trim(),
       region: targetRegion,
       leader: leader.trim(),
-      ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+      workspaceId,
       createdAt: serverTimestamp(),
       createdBy: user.uid,
     });
@@ -179,10 +120,7 @@ export default function BranchesPage({
     setNotice("");
     setSaving(true);
     try {
-      const created = await createBranchRecord(
-        { name: form.name, leader: form.leader },
-        isRegional ? defaultRegion : form.region || selectedRegion,
-      );
+      const created = await createBranchRecord({ name: form.name, leader: form.leader });
       setNotice(`${created.name} was added to ${created.region}.`);
       setForm((current) => ({ ...current, name: "", leader: "" }));
     } catch (submitError) {
@@ -204,10 +142,14 @@ export default function BranchesPage({
       setFormError("Enter at least one branch name, one per line.");
       return;
     }
-    const targetRegion = isRegional ? defaultRegion : form.region || selectedRegion;
+    const targetRegion = defaultRegion;
+    if (!targetRegion) {
+      setFormError("Your Regional account does not have a region assigned.");
+      return;
+    }
     setBulkSaving(true);
     try {
-      const targetWorkspaceId = await resolveWorkspaceId(targetRegion);
+      if (!workspaceId) throw new Error("Your Regional account is not linked to a workspace.");
       const batch = writeBatch(db);
       for (const name of names) {
         const branchRef = doc(collection(db, "branches"));
@@ -216,7 +158,7 @@ export default function BranchesPage({
           name,
           region: targetRegion,
           leader: "",
-          ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+          workspaceId,
           createdAt: serverTimestamp(),
           createdBy: user.uid,
         });
@@ -236,7 +178,7 @@ export default function BranchesPage({
     setNotice("");
     setSaving(true);
     try {
-      const created = await createBranchRecord({ name }, activeRegion);
+      const created = await createBranchRecord({ name });
       setNotice(`${created.name} is now in the branch register.`);
     } catch (submitError) {
       setFormError(submitError.message || "Could not add this branch.");
@@ -306,24 +248,13 @@ export default function BranchesPage({
     );
   }
 
-  const selectedSummary = regionSummaries.find(
-    (summary) => normalizeName(summary.region) === normalizeName(activeRegion),
-  );
-
   return (
     <>
       <section className="welcome-row members-welcome branches-hero">
         <div>
-          <span className="eyebrow">
-            {isNational ? <Building2 size={13} /> : <MapPin size={13} />}
-            {isNational ? "NATIONAL NETWORK" : "REGIONAL NETWORK"}
-          </span>
-          <h1>{isNational ? "Regions & branches" : `${profile.region || "Region"} branches`}</h1>
-          <p>
-            {isNational
-              ? "Monitor regional workspaces and branch activity across the network. Regional administrators manage branch records."
-              : "See and manage the branches that belong to your region."}
-          </p>
+          <span className="eyebrow"><MapPin size={13} /> REGIONAL NETWORK</span>
+          <h1>{profile.region || "Region"} branches</h1>
+          <p>See and manage the branches that belong to your region.</p>
         </div>
         <span className={`access-level-pill access-level-${accessLevel}`}>
           <ShieldCheck size={14} /> {levelMeta.label}
@@ -335,79 +266,19 @@ export default function BranchesPage({
       {notice && <div className="team-success visitor-notice" role="status"><CheckCircle2 size={14} /> {notice}</div>}
 
       <section className="branch-stat-grid" aria-label="Network summary">
-        {isNational ? (
-          <>
-            <StatBlock label="Regions" value={GHANA_REGIONS.length} note="All church regions" tone="blue" />
-            <StatBlock label="Branches" value={loading ? "…" : visibleBranches.length} note="Registered across the network" tone="blue" />
-            <StatBlock label="Regions with branches" value={regionSummaries.filter((summary) => summary.branchCount > 0).length} note="Active regional workspaces" tone="yellow" />
-            <StatBlock label="Members" value={loading ? "…" : members.length} note="Visible from national access" tone="amber" />
-          </>
-        ) : (
-          <>
-            <StatBlock label="Region" value={profile.region || "Not set"} note="Your regional scope" tone="blue" />
-            <StatBlock label="Branches" value={loading ? "…" : visibleBranches.length} note="Branches in your region" tone="blue" />
-            <StatBlock label="Members" value={loading ? "…" : members.length} note="Members in this region" tone="amber" />
-          </>
-        )}
+        <StatBlock label="Region" value={profile.region || "Not set"} note="Your regional scope" tone="blue" />
+        <StatBlock label="Branches" value={loading ? "…" : visibleBranches.length} note="Branches in your region" tone="blue" />
+        <StatBlock label="Members" value={loading ? "…" : members.length} note="Members in this region" tone="amber" />
       </section>
-
-      {isNational && (
-        <section className="panel region-network-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>National overview</h2>
-              <p>Choose a region to monitor its branches and regional activity.</p>
-            </div>
-            <span className="region-network-count">{GHANA_REGIONS.length} regions</span>
-          </div>
-          <div className="region-card-grid">
-            {regionSummaries.map((summary) => (
-              <button
-                key={summary.region}
-                type="button"
-                className={`region-card${normalizeName(summary.region) === normalizeName(selectedRegion) ? " region-card-active" : ""}`}
-                onClick={() => {
-                  setSelectedRegion(summary.region);
-                  setForm((current) => ({ ...current, region: summary.region }));
-                }}
-                aria-pressed={normalizeName(summary.region) === normalizeName(selectedRegion)}
-              >
-                <span className="region-card-icon"><MapPin size={16} /></span>
-                <strong>{summary.region}</strong>
-                <span>{summary.branchCount} {summary.branchCount === 1 ? "branch" : "branches"}</span>
-                <small>{summary.memberCount} members</small>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
 
       <div className="branch-workspace-heading">
         <div>
-          <span className="eyebrow">{isNational ? "SELECTED REGION" : "REGIONAL WORKSPACE"}</span>
+          <span className="eyebrow">REGIONAL WORKSPACE</span>
           <h2>{activeRegion} branches</h2>
           <p>
             {activeBranches.length} registered {activeBranches.length === 1 ? "branch" : "branches"}
-            {selectedSummary ? ` · ${selectedSummary.memberCount} members` : ""}
           </p>
         </div>
-        {isNational && (
-          <div className="branch-region-select">
-            <span>Region</span>
-            <SelectMenu
-              value={selectedRegion}
-              onChange={(value) => {
-                setSelectedRegion(value);
-                setForm((current) => ({ ...current, region: value }));
-              }}
-              options={GHANA_REGIONS}
-              ariaLabel="Region"
-              placeholder="Select region"
-              searchable
-              searchPlaceholder="Search regions…"
-            />
-          </div>
-        )}
       </div>
 
       <div className={`management-grid branch-management-grid${canManage ? "" : " branch-management-grid-readonly"}`}>
@@ -423,23 +294,6 @@ export default function BranchesPage({
             </div>
           </div>
           <form className="management-form" onSubmit={submitBranch}>
-            {isNational && (
-              <label className="field">
-                <span>Region</span>
-                <SelectMenu
-                  value={form.region}
-                  onChange={(value) => {
-                    setForm((current) => ({ ...current, region: value }));
-                    setSelectedRegion(value);
-                  }}
-                  options={GHANA_REGIONS}
-                  ariaLabel="Branch region"
-                  placeholder="Select region"
-                  searchable
-                  searchPlaceholder="Search regions…"
-                />
-              </label>
-            )}
             <div className="form-grid two">
               <label className="field">
                 <span>Branch name <b>*</b></span>

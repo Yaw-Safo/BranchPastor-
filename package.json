@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "admin:bootstrap": "node scripts/bootstrap-admin.js"
+    "admin:invite": "node scripts/create-regional-invite.js"
   },
   "dependencies": {
     "firebase": "^13.5.1",

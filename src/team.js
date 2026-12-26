@@ -4,7 +4,9 @@ import { app, auth } from "./firebase";
 
 const functions = getFunctions(app, "us-central1");
 const createTeamUserCall = httpsCallable(functions, "createTeamUser");
-const approveAccessRequestCall = httpsCallable(functions, "approveAccessRequest");
+const listRegisteredBranchesCall = httpsCallable(functions, "listRegisteredBranches");
+const beginAccountSignupCall = httpsCallable(functions, "beginAccountSignup");
+const activatePendingSignupCall = httpsCallable(functions, "activatePendingSignup");
 const recordFundraisingPaymentCall = httpsCallable(functions, "recordFundraisingPayment");
 
 export async function createTeamUser(account) {
@@ -12,8 +14,18 @@ export async function createTeamUser(account) {
   return result.data;
 }
 
-export async function approveAccessRequest(requestId) {
-  const result = await approveAccessRequestCall({ requestId });
+export async function listRegisteredBranches(region) {
+  const result = await listRegisteredBranchesCall({ region });
+  return result.data;
+}
+
+export async function beginAccountSignup(signup) {
+  const result = await beginAccountSignupCall(signup);
+  return result.data;
+}
+
+export async function activatePendingSignup() {
+  const result = await activatePendingSignupCall();
   return result.data;
 }
 

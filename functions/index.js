@@ -1,6 +1,7 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { createHash } from "node:crypto";
 import { onDocumentCreated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
@@ -17,7 +18,7 @@ const ALLOWED_ROLES = new Set([
   "data_entry_officer",
   "read_only",
 ]);
-const ALLOWED_ACCESS_LEVELS = new Set(["national", "regional", "branch"]);
+const ALLOWED_ACCESS_LEVELS = new Set(["regional", "branch"]);
 const GHANA_REGIONS = new Set([
   "Greater Accra",
   "Ashanti",
@@ -33,40 +34,43 @@ const GHANA_REGIONS = new Set([
 function accessLevelFromProfile(profile) {
   const explicit = profile.get("accessLevel");
   if (ALLOWED_ACCESS_LEVELS.has(explicit)) return explicit;
+  if (explicit) return "";
   const rawWorkspaceId = profile.get("workspaceId");
   const workspaceId = typeof rawWorkspaceId === "string" ? rawWorkspaceId : "";
-  if (!workspaceId) return "national";
+  if (!workspaceId) return "";
   const rawBranch = profile.get("branch");
   return typeof rawBranch === "string" && rawBranch.trim() ? "branch" : "regional";
 }
 
-async function resolveRegionalWorkspace(region, callerUid, ownerUid = callerUid, requestedName = "") {
-  const existing = await db.collection("workspaces")
-    .where("region", "==", region)
-    .limit(1)
-    .get();
-  if (!existing.empty) {
-    const workspace = existing.docs[0];
-    return {
-      id: workspace.id,
-      name: typeof workspace.get("name") === "string" && workspace.get("name")
-        ? workspace.get("name")
-        : `${region} Region Workspace`,
-    };
+function inviteCodeHash(inviteCode) {
+  return createHash("sha256").update(inviteCode.trim()).digest("hex");
+}
+
+async function resolveRegionalWorkspace(region) {
+  let snapshot;
+  try {
+    snapshot = await db.collection("workspaces").where("region", "==", region).get();
+  } catch (error) {
+    console.error("Could not verify the Regional workspace.", {
+      code: error.code || "unknown",
+    });
+    throw new HttpsError("internal", "Could not verify this Regional workspace. Check the Cloud Function logs.");
   }
-  const workspaceRef = db.collection("workspaces").doc();
-  const name = requestedName || `${region} Region Workspace`;
-  await workspaceRef.set({
-    id: workspaceRef.id,
-    name,
-    region,
-    accessLevel: "regional",
-    ownerUid,
-    createdBy: callerUid,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  return { id: workspaceRef.id, name };
+  if (snapshot.size !== 1) {
+    throw new HttpsError(
+      "failed-precondition",
+      snapshot.empty
+        ? "This region does not have a workspace yet. Ask the project owner to issue a Regional invite."
+        : "More than one workspace exists for this region. Ask the project owner to resolve the duplicate workspaces.",
+    );
+  }
+  const document = snapshot.docs[0];
+  return {
+    id: document.id,
+    name: typeof document.get("name") === "string" && document.get("name")
+      ? document.get("name")
+      : `${region} Region Workspace`,
+  };
 }
 
 async function resolveRegisteredBranch(workspaceId, region, branchName) {
@@ -82,12 +86,16 @@ async function resolveRegisteredBranch(workspaceId, region, branchName) {
     throw new HttpsError("internal", "Could not verify the registered branch. Check the Cloud Function logs.");
   }
   const normalizedName = branchName.trim().toLowerCase();
-  const branch = snapshot.docs.find((document) =>
+  const matches = snapshot.docs.filter((document) =>
     typeof document.get("name") === "string" &&
     document.get("name").trim().toLowerCase() === normalizedName &&
     document.get("region") === region,
   );
-  return branch ? branch.get("name") : "";
+  if (matches.length > 1) {
+    throw new HttpsError("failed-precondition", "Duplicate branch names exist in this workspace. Ask the Regional administrator to resolve them.");
+  }
+  const branch = matches[0];
+  return branch ? { id: branch.id, name: branch.get("name") } : null;
 }
 
 async function recalculateMembershipActivityStatuses(memberIds, now = new Date()) {
@@ -219,18 +227,16 @@ export const createTeamUser = onCall(
         "The team-account service could not verify your administrator profile. Check the Cloud Function logs.",
       );
     }
-    if (!caller.exists || caller.get("role") !== "super_admin") {
+    const callerStatus = caller.exists ? caller.get("status") : "";
+    if (
+      !caller.exists ||
+      caller.get("role") !== "super_admin" ||
+      accessLevelFromProfile(caller) !== "regional" ||
+      (callerStatus && callerStatus !== "ACTIVE")
+    ) {
       throw new HttpsError(
         "permission-denied",
-        "Only a National or Regional Super Administrator can create team accounts.",
-      );
-    }
-
-    const callerAccessLevel = accessLevelFromProfile(caller);
-    if (callerAccessLevel === "branch") {
-      throw new HttpsError(
-        "permission-denied",
-        "Branch access accounts can manage members but cannot create team accounts.",
+        "Only a Regional Super Administrator can create team accounts.",
       );
     }
 
@@ -243,13 +249,15 @@ export const createTeamUser = onCall(
     const callerRegion = typeof caller.get("region") === "string"
       ? caller.get("region").trim()
       : "";
+    if (!callerWorkspaceId || !GHANA_REGIONS.has(callerRegion)) {
+      throw new HttpsError("failed-precondition", "Your Regional administrator profile is missing its workspace or region.");
+    }
 
     const {
       displayName,
       email,
       role,
       accessLevel,
-      region,
       branch,
     } = request.data ?? {};
     if (
@@ -270,69 +278,36 @@ export const createTeamUser = onCall(
     if (typeof role !== "string" || !ALLOWED_ROLES.has(role)) {
       throw new HttpsError("invalid-argument", "Choose a valid team role.");
     }
-    if (typeof accessLevel !== "string" || !ALLOWED_ACCESS_LEVELS.has(accessLevel)) {
-      throw new HttpsError("invalid-argument", "Choose National, Regional or Branch access.");
-    }
-    if (callerAccessLevel === "regional" && accessLevel !== "branch") {
+    if (accessLevel !== "branch") {
       throw new HttpsError(
         "permission-denied",
         "Regional administrators can create Branch access accounts only.",
       );
     }
-    if (callerAccessLevel === "national" && accessLevel !== "regional") {
-      throw new HttpsError(
-        "permission-denied",
-        "National administrators can create Regional access accounts only.",
-      );
-    }
 
-    const requestedRegion = typeof region === "string" ? region.trim() : "";
-    let targetRegion = requestedRegion;
+    const targetRegion = callerRegion;
     let targetBranch = typeof branch === "string" ? branch.trim() : "";
-    if (callerAccessLevel === "regional") targetRegion = callerRegion;
-
-    if (accessLevel === "national") {
-      if (targetRegion && !GHANA_REGIONS.has(targetRegion)) {
-        throw new HttpsError("invalid-argument", "Choose a valid region.");
-      }
-      targetBranch = "";
-    } else {
-      if (!GHANA_REGIONS.has(targetRegion)) {
-        throw new HttpsError("invalid-argument", "Choose a valid region for this account.");
-      }
-      if (accessLevel === "branch" && (targetBranch.length < 2 || targetBranch.length > 120)) {
-        throw new HttpsError("invalid-argument", "Enter the branch this account will manage.");
-      }
-      if (accessLevel !== "branch") targetBranch = "";
+    if (!GHANA_REGIONS.has(targetRegion)) {
+      throw new HttpsError("invalid-argument", "Choose a valid region for this account.");
+    }
+    if (targetBranch.length < 2 || targetBranch.length > 120) {
+      throw new HttpsError("invalid-argument", "Enter the branch this account will manage.");
     }
 
-    let targetWorkspaceId = "";
-    let targetWorkspaceName = "";
-    if (accessLevel === "national") {
-      targetWorkspaceId = callerWorkspaceId;
-      targetWorkspaceName = callerWorkspaceName;
-    } else if (callerAccessLevel === "regional" && callerWorkspaceId) {
-      targetWorkspaceId = callerWorkspaceId;
-      targetWorkspaceName = callerWorkspaceName || `${callerRegion} Region Workspace`;
-    } else {
-      const workspace = await resolveRegionalWorkspace(targetRegion, request.auth.uid);
-      targetWorkspaceId = workspace.id;
-      targetWorkspaceName = workspace.name;
-    }
-    if (accessLevel === "branch") {
-      const registeredBranch = await resolveRegisteredBranch(
-        targetWorkspaceId,
-        targetRegion,
-        targetBranch,
+    const targetWorkspaceId = callerWorkspaceId;
+    const targetWorkspaceName = callerWorkspaceName || `${callerRegion} Region Workspace`;
+    const registeredBranch = await resolveRegisteredBranch(
+      targetWorkspaceId,
+      targetRegion,
+      targetBranch,
+    );
+    if (!registeredBranch) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Add this branch to the regional branch register before assigning Branch access.",
       );
-      if (!registeredBranch) {
-        throw new HttpsError(
-          "failed-precondition",
-          "Add this branch to the regional branch register before assigning Branch access.",
-        );
-      }
-      targetBranch = registeredBranch;
     }
+    targetBranch = registeredBranch.name;
 
     let newUser;
     try {
@@ -416,182 +391,268 @@ export const createTeamUser = onCall(
   },
 );
 
-export const approveAccessRequest = onCall(
+export const listRegisteredBranches = onCall(
+  { region: "us-central1", maxInstances: 5 },
+  async (request) => {
+    const region = typeof request.data?.region === "string" ? request.data.region.trim() : "";
+    if (!GHANA_REGIONS.has(region)) {
+      throw new HttpsError("invalid-argument", "Choose a valid region.");
+    }
+    const workspace = await resolveRegionalWorkspace(region);
+    let snapshot;
+    try {
+      snapshot = await db.collection("branches")
+        .where("workspaceId", "==", workspace.id)
+        .get();
+    } catch (error) {
+      console.error("Could not list registered branches for signup.", {
+        code: error.code || "unknown",
+      });
+      throw new HttpsError("internal", "Could not load registered branches. Check the Cloud Function logs.");
+    }
+    return snapshot.docs
+      .filter((branch) => branch.get("region") === region)
+      .map((branch) => ({
+        id: branch.id,
+        name: branch.get("name"),
+      }))
+      .filter((branch) => typeof branch.name === "string" && branch.name.trim())
+      .sort((left, right) => left.name.localeCompare(right.name));
+  },
+);
+
+export const beginAccountSignup = onCall(
   { region: "us-central1", maxInstances: 5 },
   async (request) => {
     if (!request.auth) {
-      throw new HttpsError("unauthenticated", "Sign in to approve access requests.");
+      throw new HttpsError("unauthenticated", "Sign in to begin account setup.");
     }
-
-    const requestId = typeof request.data?.requestId === "string"
-      ? request.data.requestId.trim()
+    const accessLevel = request.data?.accessLevel;
+    const region = typeof request.data?.region === "string" ? request.data.region.trim() : "";
+    const branchName = typeof request.data?.branch === "string" ? request.data.branch.trim() : "";
+    const inviteCode = typeof request.data?.inviteCode === "string" ? request.data.inviteCode.trim() : "";
+    const displayName = typeof request.data?.displayName === "string" ? request.data.displayName.trim() : "";
+    const email = typeof request.auth.token.email === "string"
+      ? request.auth.token.email.trim().toLowerCase()
       : "";
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(requestId)) {
-      throw new HttpsError("invalid-argument", "Choose a valid access request.");
+    if (!["regional", "branch"].includes(accessLevel) || !GHANA_REGIONS.has(region)) {
+      throw new HttpsError("invalid-argument", "Choose Regional or Branch access and a valid region.");
+    }
+    if (displayName.length < 2 || displayName.length > 100 || !email) {
+      throw new HttpsError("invalid-argument", "A valid name and authenticated email address are required.");
     }
 
-    const requestRef = db.doc(`access_requests/${requestId}`);
-    const callerRef = db.doc(`users/${request.auth.uid}`);
-    let accessRequest;
-    let callerSnapshot;
-    try {
-      [accessRequest, callerSnapshot] = await Promise.all([
-        requestRef.get(),
-        callerRef.get(),
-      ]);
-    } catch (error) {
-      console.error("Could not verify an access request approval.", {
-        code: error.code || "unknown",
-      });
-      throw new HttpsError("internal", "Could not verify the access request or reviewer. Check the Cloud Function logs.");
-    }
-    if (!accessRequest.exists || accessRequest.get("status") !== "PENDING") {
-      throw new HttpsError("failed-precondition", "This access request is no longer pending.");
-    }
-
-    const accessLevel = accessRequest.get("accessLevel");
-    const region = accessRequest.get("region");
-    const branch = accessRequest.get("branch");
-    const displayName = accessRequest.get("displayName");
-    const requestedWorkspaceName = accessRequest.get("workspaceName");
-    if (
-      !["regional", "branch"].includes(accessLevel) ||
-      !GHANA_REGIONS.has(region) ||
-      typeof displayName !== "string" ||
-      displayName.trim().length < 2 ||
-      (accessLevel === "branch" && (typeof branch !== "string" || branch.trim().length < 2 || branch.trim().length > 120)) ||
-      (accessLevel === "regional" && (typeof requestedWorkspaceName !== "string" || requestedWorkspaceName.trim().length < 3))
-    ) {
-      throw new HttpsError("failed-precondition", "This access request contains invalid details.");
-    }
-
-    let authUser;
-    try {
-      authUser = await auth.getUser(requestId);
-    } catch (error) {
-      if (error.code === "auth/user-not-found") {
-        throw new HttpsError("not-found", "The account for this access request no longer exists.");
-      }
-      console.error("Could not verify the account for an access request.", {
-        code: error.code || "unknown",
-      });
-      throw new HttpsError("internal", "Could not verify the requested account. Check the Cloud Function logs.");
-    }
-
-    const canApprove = (caller, requestedLevel, requestedRegion) => {
-      const callerStatus = caller.exists ? caller.get("status") : "";
-      if (
-        !caller.exists ||
-        caller.get("role") !== "super_admin" ||
-        (callerStatus && callerStatus !== "ACTIVE")
-      ) return false;
-      const callerLevel = accessLevelFromProfile(caller);
-      if (requestedLevel === "regional") return callerLevel === "national";
-      return callerLevel === "regional" &&
-        caller.get("region") === requestedRegion;
-    };
-    if (!canApprove(callerSnapshot, accessLevel, region)) {
-      throw new HttpsError(
-        "permission-denied",
-        accessLevel === "regional"
-          ? "Only a National Super Administrator can approve Regional access."
-          : "Only a Super Administrator in the matching region can approve Branch access.",
-      );
+    const userRef = db.doc(`users/${request.auth.uid}`);
+    const intentRef = db.doc(`signup_intents/${request.auth.uid}`);
+    const existingProfile = await userRef.get();
+    if (existingProfile.exists) {
+      throw new HttpsError("already-exists", "This account already has a workspace profile.");
     }
 
     let workspace;
+    let branch = null;
+    let inviteRef = null;
     if (accessLevel === "regional") {
-      workspace = await resolveRegionalWorkspace(
-        region,
-        request.auth.uid,
-        requestId,
-        requestedWorkspaceName.trim(),
-      );
-    } else {
-      const workspaceSnapshot = await db.collection("workspaces")
-        .where("region", "==", region)
-        .limit(1)
-        .get();
-      if (workspaceSnapshot.empty) {
-        throw new HttpsError(
-          "failed-precondition",
-          "This region does not have an approved workspace yet. Approve its Regional access request first.",
-        );
+      if (inviteCode.length < 16 || inviteCode.length > 128) {
+        throw new HttpsError("invalid-argument", "Enter the Regional invite code from the project owner.");
       }
-      const workspaceDocument = workspaceSnapshot.docs[0];
+      const inviteHash = inviteCodeHash(inviteCode);
+      inviteRef = db.doc(`regional_invites/${inviteHash}`);
+      const inviteSnapshot = await inviteRef.get();
+      if (!inviteSnapshot.exists) {
+        throw new HttpsError("failed-precondition", "That Regional invite is invalid, expired, or already used.");
+      }
+      const expiresAt = inviteSnapshot.get("expiresAt");
+      if (
+        inviteSnapshot.get("region") !== region ||
+        inviteSnapshot.get("usedAt") ||
+        !expiresAt?.toDate ||
+        expiresAt.toDate() <= new Date()
+      ) {
+        throw new HttpsError("failed-precondition", "That Regional invite is invalid, expired, or already used.");
+      }
+      const workspaceId = inviteSnapshot.get("workspaceId");
+      const workspaceSnapshot = typeof workspaceId === "string"
+        ? await db.doc(`workspaces/${workspaceId}`).get()
+        : null;
+      if (!workspaceSnapshot?.exists || workspaceSnapshot.get("region") !== region) {
+        throw new HttpsError("failed-precondition", "The Regional invite is not linked to a valid workspace.");
+      }
       workspace = {
-        id: workspaceDocument.id,
-        name: workspaceDocument.get("name") || `${region} Region Workspace`,
+        id: workspaceSnapshot.id,
+        name: workspaceSnapshot.get("name") || `${region} Region Workspace`,
       };
-    }
-    let approvedBranch = "";
-    if (accessLevel === "branch") {
-      approvedBranch = await resolveRegisteredBranch(workspace.id, region, branch.trim());
-      if (!approvedBranch) {
-        throw new HttpsError(
-          "failed-precondition",
-          "This branch is not in the regional branch register. Ask the Regional administrator to add it first.",
-        );
+    } else {
+      if (branchName.length < 2 || branchName.length > 120) {
+        throw new HttpsError("invalid-argument", "Choose a registered branch.");
+      }
+      workspace = await resolveRegionalWorkspace(region);
+      branch = await resolveRegisteredBranch(workspace.id, region, branchName);
+      if (!branch) {
+        throw new HttpsError("failed-precondition", "Choose a branch already registered in this region.");
       }
     }
 
-    const userRef = db.doc(`users/${requestId}`);
     try {
       await db.runTransaction(async (transaction) => {
-        const [latestRequest, latestCaller, existingUser] = await Promise.all([
-          transaction.get(requestRef),
-          transaction.get(callerRef),
+        const [existingIntent, existingUser] = await Promise.all([
+          transaction.get(intentRef),
           transaction.get(userRef),
         ]);
-        if (!latestRequest.exists || latestRequest.get("status") !== "PENDING") {
-          throw new HttpsError("failed-precondition", "This access request is no longer pending.");
-        }
-        if (!canApprove(latestCaller, accessLevel, region)) {
-          throw new HttpsError("permission-denied", "Your administrator access no longer permits this approval.");
-        }
         if (existingUser.exists) {
-          throw new HttpsError("already-exists", "This account already has an assigned profile.");
+          throw new HttpsError("already-exists", "This account already has a workspace profile.");
         }
-        const now = FieldValue.serverTimestamp();
-        transaction.create(userRef, {
-          uid: requestId,
-          displayName: authUser.displayName || displayName.trim(),
-          email: authUser.email || accessRequest.get("email"),
-          role: "super_admin",
+        if (existingIntent.exists) {
+          throw new HttpsError("already-exists", "Account setup has already started. Verify your email, then sign in.");
+        }
+        transaction.create(intentRef, {
           accessLevel,
+          displayName,
+          email,
+          region,
           workspaceId: workspace.id,
           workspaceName: workspace.name,
-          region,
-          ...(accessLevel === "branch" ? { branch: approvedBranch } : {}),
-          status: "ACTIVE",
-          createdAt: accessRequest.get("createdAt") || now,
-          createdBy: requestId,
-          approvedAt: now,
-          approvedBy: request.auth.uid,
-          updatedAt: now,
-        });
-        transaction.update(requestRef, {
-          status: "APPROVED",
-          approvedAt: now,
-          approvedBy: request.auth.uid,
+          ...(accessLevel === "regional"
+            ? { inviteHash: inviteCodeHash(inviteCode) }
+            : { branch: branch.name, branchId: branch.id }),
+          createdAt: FieldValue.serverTimestamp(),
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
         });
       });
     } catch (error) {
       if (error instanceof HttpsError) throw error;
-      console.error("Could not approve an access request.", {
-        uid: requestId,
+      console.error("Could not save the account signup intent.", {
+        uid: request.auth.uid,
         code: error.code || "unknown",
       });
-      throw new HttpsError("internal", "Could not approve this access request. Check the Cloud Function logs.");
+      throw new HttpsError("internal", "Could not begin account setup. Check the Cloud Function logs.");
+    }
+    return { accessLevel, region };
+  },
+);
+
+export const activatePendingSignup = onCall(
+  { region: "us-central1", maxInstances: 5 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError("unauthenticated", "Sign in to activate your account.");
+    }
+    let authUser;
+    try {
+      authUser = await auth.getUser(request.auth.uid);
+    } catch (error) {
+      console.error("Could not verify the signup account.", {
+        uid: request.auth.uid,
+        code: error.code || "unknown",
+      });
+      throw new HttpsError("internal", "Could not verify your account. Check the Cloud Function logs.");
+    }
+    if (!authUser.emailVerified) {
+      throw new HttpsError("failed-precondition", "Verify your email address before activating this account.");
     }
 
-    return {
-      uid: requestId,
-      accessLevel,
-      region,
-      branch: approvedBranch,
-      workspaceId: workspace.id,
-    };
+    const intentRef = db.doc(`signup_intents/${request.auth.uid}`);
+    const userRef = db.doc(`users/${request.auth.uid}`);
+    try {
+      await db.runTransaction(async (transaction) => {
+        const [intent, existingUser] = await Promise.all([
+          transaction.get(intentRef),
+          transaction.get(userRef),
+        ]);
+        if (existingUser.exists) {
+          throw new HttpsError("already-exists", "This account already has a workspace profile.");
+        }
+        if (!intent.exists) {
+          throw new HttpsError("failed-precondition", "Account setup has expired. Start signup again.");
+        }
+        const intentExpiresAt = intent.get("expiresAt");
+        if (!intentExpiresAt?.toDate || intentExpiresAt.toDate() <= new Date()) {
+          throw new HttpsError("failed-precondition", "Account setup has expired. Start signup again.");
+        }
+        if (intent.get("email") !== authUser.email?.trim().toLowerCase()) {
+          throw new HttpsError("permission-denied", "The verified email does not match this signup.");
+        }
+        const accessLevel = intent.get("accessLevel");
+        const region = intent.get("region");
+        if (!["regional", "branch"].includes(accessLevel) || !GHANA_REGIONS.has(region)) {
+          throw new HttpsError("failed-precondition", "The pending signup details are invalid.");
+        }
+        const workspaceRef = db.doc(`workspaces/${intent.get("workspaceId")}`);
+        const workspace = await transaction.get(workspaceRef);
+        if (!workspace.exists || workspace.get("region") !== region) {
+          throw new HttpsError("failed-precondition", "The Regional workspace is no longer available.");
+        }
+        let inviteRef = null;
+        let branch = null;
+        if (accessLevel === "regional") {
+          const inviteHash = intent.get("inviteHash");
+          if (typeof inviteHash !== "string" || !/^[a-f0-9]{64}$/.test(inviteHash)) {
+            throw new HttpsError("failed-precondition", "The Regional invite details are invalid.");
+          }
+          inviteRef = db.doc(`regional_invites/${inviteHash}`);
+          const invite = await transaction.get(inviteRef);
+          if (!invite.exists) {
+            throw new HttpsError("failed-precondition", "That Regional invite is invalid, expired, or already used.");
+          }
+          const expiresAt = invite.get("expiresAt");
+          if (
+            invite.get("region") !== region ||
+            invite.get("workspaceId") !== workspace.id ||
+            invite.get("usedAt") ||
+            !expiresAt?.toDate ||
+            expiresAt.toDate() <= new Date()
+          ) {
+            throw new HttpsError("failed-precondition", "That Regional invite is invalid, expired, or already used.");
+          }
+        } else {
+          const branchId = intent.get("branchId");
+          if (typeof branchId !== "string") {
+            throw new HttpsError("failed-precondition", "The registered branch details are invalid.");
+          }
+          const branchSnapshot = await transaction.get(db.doc(`branches/${branchId}`));
+          if (
+            !branchSnapshot.exists ||
+            branchSnapshot.get("workspaceId") !== workspace.id ||
+            branchSnapshot.get("region") !== region ||
+            branchSnapshot.get("name") !== intent.get("branch")
+          ) {
+            throw new HttpsError("failed-precondition", "The selected branch is no longer registered in this region.");
+          }
+          branch = branchSnapshot.get("name");
+        }
+        const now = FieldValue.serverTimestamp();
+        transaction.create(userRef, {
+          uid: request.auth.uid,
+          displayName: authUser.displayName || intent.get("displayName"),
+          email: authUser.email,
+          role: accessLevel === "regional" ? "super_admin" : "church_admin",
+          accessLevel,
+          workspaceId: workspace.id,
+          workspaceName: workspace.get("name") || `${region} Region Workspace`,
+          region,
+          ...(branch ? { branch } : {}),
+          status: "ACTIVE",
+          createdAt: now,
+          createdBy: request.auth.uid,
+          emailVerifiedAt: now,
+        });
+        if (inviteRef) {
+          transaction.update(inviteRef, {
+            usedAt: now,
+            usedBy: request.auth.uid,
+          });
+        }
+        transaction.delete(intentRef);
+      });
+    } catch (error) {
+      if (error instanceof HttpsError) throw error;
+      console.error("Could not activate a pending signup.", {
+        uid: request.auth.uid,
+        code: error.code || "unknown",
+      });
+      throw new HttpsError("internal", "Could not activate this account. Check the Cloud Function logs.");
+    }
+    return { uid: request.auth.uid };
   },
 );
 

@@ -18,7 +18,7 @@ import {
   Plus,
   Users,
 } from "lucide-react";
-import { accessCollection, isBranchProfile, isNationalProfile, normalizeName } from "./workspace.js";
+import { accessCollection, isBranchProfile, normalizeName } from "./workspace.js";
 
 const PAYMENT_METHODS = ["Cash", "Mobile money", "Bank transfer", "Other"];
 
@@ -51,8 +51,6 @@ export default function FundraisingPage({
   members,
   membersLoading,
   settings,
-  workspaces,
-  workspacesError,
   branches,
   branchesLoading,
   regionalBranchWorkspace,
@@ -72,7 +70,6 @@ export default function FundraisingPage({
   const [campaignFormOpen, setCampaignFormOpen] = useState(false);
   const [branchTargetFormOpen, setBranchTargetFormOpen] = useState(false);
   const [campaignName, setCampaignName] = useState("");
-  const [campaignWorkspaceId, setCampaignWorkspaceId] = useState("");
   const [campaignTargetDraft, setCampaignTargetDraft] = useState({});
   const [branchTargetDraft, setBranchTargetDraft] = useState({});
   const [selectedBranchId, setSelectedBranchId] = useState("");
@@ -86,11 +83,10 @@ export default function FundraisingPage({
   const [paymentFormError, setPaymentFormError] = useState("");
 
   const branchScoped = isBranchProfile(profile);
-  const nationalAccess = isNationalProfile(profile);
-  const regionalAccess = !branchScoped && !nationalAccess;
-  const canCreateRegionalTargets = canManageFinances && (nationalAccess || regionalAccess);
+  const regionalAccess = !branchScoped;
+  const canCreateRegionalTargets = canManageFinances && regionalAccess;
   const canSetBranchTargets = canManageFinances && regionalAccess;
-  const canViewPayments = nationalAccess || branchScoped;
+  const canViewPayments = branchScoped;
   const canRecordPayment = branchScoped;
 
   useEffect(() => {
@@ -177,16 +173,11 @@ export default function FundraisingPage({
     setSelectedBranchTargetId(ownTarget?.id || currentTargets[0]?.id || "");
   }, [branchScoped, branchTargets, profile.branch, selectedBranchTargetId, selectedCampaignId]);
 
-  const selectedWorkspace = useMemo(() => {
-    if (!nationalAccess) {
-      return {
-        id: workspaceId,
-        name: profile.workspaceName || `${profile.region || "Regional"} workspace`,
-        region: profile.region || "",
-      };
-    }
-    return workspaces.find((workspace) => workspace.id === campaignWorkspaceId) || null;
-  }, [campaignWorkspaceId, nationalAccess, profile, workspaceId, workspaces]);
+  const selectedWorkspace = useMemo(() => ({
+    id: workspaceId,
+    name: profile.workspaceName || `${profile.region || "Regional"} workspace`,
+    region: profile.region || "",
+  }), [profile.region, profile.workspaceName, workspaceId]);
 
   const selectedBranch = branches.find((branch) => branch.id === selectedBranchId) || null;
   const regionalTargetFields = useMemo(() => settings.duesGroups.map((group) => {
@@ -321,9 +312,7 @@ export default function FundraisingPage({
       setCampaignName("");
       setCampaignTargetDraft({});
       setCampaignFormOpen(false);
-      setNotice(nationalAccess
-        ? "Regional target created. Regional and Branch target amounts are managed independently."
-        : "Fundraiser created for your region. You can now allocate its target to your branches.");
+      setNotice("Fundraiser created for your region. You can now allocate its target to your branches.");
     } catch (error) {
       setPageError(`Could not create the regional target: ${error.message}`);
     } finally {
@@ -456,16 +445,16 @@ export default function FundraisingPage({
     <>
       <section className="welcome-row members-welcome fundraising-welcome">
         <div>
-          <span className="eyebrow"><HandCoins size={13} /> NATIONAL / REGIONAL → BRANCH → MEMBERS</span>
+          <span className="eyebrow"><HandCoins size={13} /> REGIONAL → BRANCH → MEMBERS</span>
           <h1>Fundraising targets</h1>
           <p>
-            National sets regional targets; Regional creates fundraisers for its region and allocates them to branches; Branch shares its target equally across eligible members.
+            Regional creates fundraisers for its region and allocates them to branches; Branch shares its target equally across eligible members.
             {branchScoped ? ` Showing ${profile.branch || "your branch"} only.` : ""}
           </p>
         </div>
         {canCreateRegionalTargets && (
           <button className="button button-primary" onClick={() => { setCampaignFormOpen((current) => !current); setPageError(""); }}>
-            <Plus size={16} /> {campaignFormOpen ? "Cancel" : nationalAccess ? "Set regional target" : "Create fundraiser"}
+            <Plus size={16} /> {campaignFormOpen ? "Cancel" : "Create fundraiser"}
           </button>
         )}
         {canSetBranchTargets && selectedCampaign?.status === "ACTIVE" && (
@@ -476,7 +465,6 @@ export default function FundraisingPage({
       </section>
       {campaignsError && <div className="notice-error" role="alert">{campaignsError}</div>}
       {branchTargetsError && <div className="notice-error" role="alert">{branchTargetsError}</div>}
-      {workspacesError && <div className="notice-error" role="alert">{workspacesError}</div>}
       {pageError && <div className="notice-error" role="alert">{pageError}</div>}
       {paymentsError && <div className="notice-error" role="alert">{paymentsError}</div>}
       {notice && <div className="team-success visitor-notice" role="status">{notice}</div>}
@@ -487,27 +475,16 @@ export default function FundraisingPage({
             <div className="management-title-wrap">
               <div className="management-heading-icon"><CircleDollarSign size={17} /></div>
               <div>
-                <h2>{nationalAccess ? "Create a regional target" : "Create a regional fundraiser"}</h2>
-                <p>{nationalAccess
-                  ? "Choose a region and set an independent target for each dues group."
-                  : "Set a fundraising target for your region, then share it with your branches."}</p>
+                <h2>Create a regional fundraiser</h2>
+                <p>Set a fundraising target for your region, then share it with your branches.</p>
               </div>
             </div>
           </div>
           <div className="form-grid two">
             <label className="field"><span>Target name</span><input value={campaignName} onChange={(event) => setCampaignName(event.target.value)} maxLength={100} required placeholder="e.g. Annual convention support" /></label>
-            {nationalAccess ? (
-              <label className="field"><span>Regional workspace</span>
-                <select value={campaignWorkspaceId} onChange={(event) => setCampaignWorkspaceId(event.target.value)} required>
-                  <option value="">Choose a region</option>
-                  {workspaces.map((workspace) => <option key={workspace.id} value={workspace.id}>{workspace.region} · {workspace.name}</option>)}
-                </select>
-              </label>
-            ) : (
-              <label className="field"><span>Regional workspace</span>
-                <input value={`${selectedWorkspace?.region || ""} · ${selectedWorkspace?.name || ""}`} readOnly />
-              </label>
-            )}
+            <label className="field"><span>Regional workspace</span>
+              <input value={`${selectedWorkspace?.region || ""} · ${selectedWorkspace?.name || ""}`} readOnly />
+            </label>
           </div>
           <div className="fundraising-target-grid">
             {regionalTargetFields.map((group) => (
@@ -520,7 +497,7 @@ export default function FundraisingPage({
           <div className="fundraising-form-footer">
             <span>Regional targets are visible in this workspace and do not cap branch allocations.</span>
             <button className="button button-primary" disabled={saving}>
-              {saving ? "Saving…" : nationalAccess ? "Save regional target" : "Create fundraiser"}
+              {saving ? "Saving…" : "Create fundraiser"}
             </button>
           </div>
         </form>
@@ -572,8 +549,8 @@ export default function FundraisingPage({
             <div className="management-title-wrap">
               <div className="management-heading-icon"><HandCoins size={17} /></div>
               <div>
-                <h2>{nationalAccess ? "Regional targets" : "Regional fundraisers"}</h2>
-                <p>{nationalAccess ? "Targets across the national network." : "Fundraisers created for your region."}</p>
+                <h2>Regional fundraisers</h2>
+                <p>Fundraisers created for your region.</p>
               </div>
             </div>
             <span className="fundraising-count">{campaigns.length}</span>
@@ -595,11 +572,7 @@ export default function FundraisingPage({
                 </button>
               ))}
             </div>
-          ) : <div className="management-empty">{nationalAccess
-            ? "No regional targets yet. Set one for a region to begin."
-            : regionalAccess
-              ? "No fundraisers have been created for this region yet."
-              : "No regional targets have been set for this workspace yet."}</div>}
+          ) : <div className="management-empty">No fundraisers have been created for this region yet.</div>}
         </div>
 
         {selectedCampaign && (
